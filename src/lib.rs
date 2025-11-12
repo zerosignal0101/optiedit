@@ -16,9 +16,16 @@ use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 use once_cell::sync::OnceCell;
 #[cfg(target_arch = "wasm32")]
-use wasm_bindgen_futures::{future_to_promise}; // Import future_to_promise
+use wasm_bindgen_futures::{future_to_promise};
 #[cfg(target_arch = "wasm32")]
 use js_sys::Promise;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::closure::Closure; // 如果我们在 Rust 中创建 JS 函数，仍然需要
+#[cfg(target_arch = "wasm32")]
+use js_sys::Function; // 用于接受 JS 函数并存储它们
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
+
 
 mod models;
 mod texture;
@@ -41,6 +48,30 @@ static ALREADY_SETUP_FLAG: AtomicBool = AtomicBool::new(false);
 static WASM_READY_FLUME_CHANNEL: OnceCell<(flume::Sender<()>, flume::Receiver<()>)> = OnceCell::new();
 #[cfg(target_arch = "wasm32")]
 static CANVAS_READY_FLUME_CHANNEL: OnceCell<(flume::Sender<()>, flume::Receiver<()>)> = OnceCell::new();
+
+// --- 开始修复 ---
+
+// 使用 thread_local! 存储 JS 回调，更适合 WASM 单线程环境
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static NODE_SELECTED_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
+}
+
+// 从 Rust 触发 JS 回调的辅助函数
+#[cfg(target_arch = "wasm32")]
+pub fn call_js_node_selected_callback(node_id: String) {
+    NODE_SELECTED_CALLBACK.with(|callback_cell| {
+        if let Some(js_function) = callback_cell.borrow().as_ref() {
+            // 直接调用存储的 JS 函数
+            if let Err(e) = js_function.call1(&JsValue::NULL, &JsValue::from_str(&node_id)) {
+                log::error!("WASM: 调用 node selected 回调失败: {:?}", e);
+            }
+        } else {
+            log::warn!("WASM: Node selected 回调尚未注册。");
+        }
+    });
+}
+
 
 struct App {
     window: Option<Arc<Window>>,
@@ -162,9 +193,7 @@ impl ApplicationHandler<UserCommand> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserCommand) {
         match event {
-            // ++ NEW: Handle attaching the canvas
             UserCommand::AttachCanvas(canvas_id) => {
-                // Prevent re-attaching if already attached
                 if self.window.is_some() {
                     log::warn!("AttachCanvas called, but a window already exists. Ignoring.");
                     return;
@@ -176,7 +205,7 @@ impl ApplicationHandler<UserCommand> for App {
 
             UserCommand::StateInitialized => {
                 log::info!("State initialized and ready for rendering.");
-                
+
                 #[cfg(target_arch = "wasm32")]
                 if let Some((sender, _)) = CANVAS_READY_FLUME_CHANNEL.get() {
                     if let Err(e) = sender.send(()) {
@@ -188,40 +217,33 @@ impl ApplicationHandler<UserCommand> for App {
                     w_handle.request_redraw();
                 }
             }
-            
-            // ++ MODIFIED: Handle destroying the view
+
             UserCommand::DestroyView => {
                 log::info!("Received DestroyView command.");
-                
+
                 if self.window.is_none() {
                     log::warn!("DestroyView called, but no window exists. Ignoring.");
                     return;
                 }
 
                 log::info!("Destroying window and state.");
-                // Dropping the State will release wgpu resources.
                 if let Ok(mut state_guard) = self.state.try_lock() {
                     *state_guard = None;
                 } else {
                     log::error!("Could not lock state to destroy it.");
                 }
-                
-                // Dropping the Window will detach it from the canvas.
-                self.window = None;
 
-                // -- IMPORTANT: DO NOT EXIT THE EVENT LOOP!
-                // event_loop.exit();
+                self.window = None;
             }
 
-            _ => { // All other commands are processed by the state
-                // Lock the state, check if it exists, and then process
+            other_command => {
                 if let Some(state) = &mut *self.state.lock().unwrap() {
-                    state.process_command(event);
+                    state.process_command(other_command);
                     if let Some(w_handle) = self.window.as_ref() {
                         w_handle.request_redraw();
                     }
                 } else {
-                    log::warn!("Received a command {:?} but state is not initialized (no view attached). Ignoring.", event);
+                    log::warn!("Received a command {:?} but state is not initialized (no view attached). Ignoring.", other_command);
                 }
             }
         }
@@ -256,7 +278,7 @@ impl ApplicationHandler<UserCommand> for App {
                 let dt = now - self.last_render_time;
                 self.last_render_time = now;
                 if state.update(dt) {
-                    needs_redraw = true; // Still need to redraw even if update indicates change
+                    needs_redraw = true;
                 }
                 match state.render() {
                     Ok(_) => {}
@@ -275,6 +297,16 @@ impl ApplicationHandler<UserCommand> for App {
                         state.camera.start_panning(state.mouse_current_pos_screen);
                         state.camera_needs_update = true;
                         needs_redraw = true;
+
+                        // ++ NEW: Simulate a node selection on left click for demonstration
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some(proxy) = &self.proxy {
+                            let dummy_node_id = format!("node_{}_{}", state.mouse_current_pos_screen[0] as u32, state.mouse_current_pos_screen[1] as u32);
+                            log::info!("WASM: Simulating node selection on click: {}", dummy_node_id);
+                            if proxy.send_event(UserCommand::SimulateNodeSelection(dummy_node_id)).is_err() {
+                                log::error!("WASM: Failed to send SimulateNodeSelection on click event.");
+                            }
+                        }
                     }
                     (MouseButton::Left, false) => {
                         state.is_mouse_left_pressed = false;
@@ -313,7 +345,7 @@ impl ApplicationHandler<UserCommand> for App {
                     },
                 ..
             } => {
-                
+
             },
             _ => {}
         }
@@ -357,9 +389,6 @@ pub fn run() -> anyhow::Result<()> {
 #[wasm_bindgen]
 pub fn run_web() -> Result<(), wasm_bindgen::JsValue> {
     log::info!("WASM started: Calling run() to start event loop.");
-    // This now only starts the event loop and creates the proxy.
-    // It will block the main JS thread if not run in a worker,
-    // but winit handles this correctly for web.
     if ALREADY_SETUP_FLAG.load(Ordering::Acquire) {
         log::warn!("Already setup eventloop and wasmapi, just go next.");
         if let Some((sender, _)) = WASM_READY_FLUME_CHANNEL.get() {
@@ -394,7 +423,6 @@ pub struct WasmApi {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 impl WasmApi {
-    // The function to attach to the DOM, returning a promise.
     #[wasm_bindgen(js_name = attachCanvasToDom)]
     pub fn attach_canvas_to_dom(&self, canvas_id: &str) -> Result<Promise, JsValue> {
         self.proxy.send_event(UserCommand::AttachCanvas(canvas_id.to_string()))
@@ -403,17 +431,14 @@ impl WasmApi {
         let (_, receiver) = CANVAS_READY_FLUME_CHANNEL.get()
         .ok_or_else(|| JsValue::from_str("CANVAS ready channel already taken or not initialized. Make sure getWasmApi() is called only once."))?;
 
-        // Convert the Rust Future obtained from the flume receiver into a js_sys::Promise
         let ready_promise = future_to_promise(async move {
-            receiver.recv_async().await.unwrap_throw(); // Wait for the signal
-            Ok(JsValue::NULL) // Resolve with null
+            receiver.recv_async().await.unwrap_throw();
+            Ok(JsValue::NULL)
         });
 
-        // 将 Rust Future 转换为 JS Promise
         Ok(ready_promise)
     }
 
-    // ++ RENAME and MODIFY
     #[wasm_bindgen(js_name = destroyView)]
     pub fn destroy_view(&self) -> Result<(), JsValue> {
         log::info!("JS called destroy_view");
@@ -422,15 +447,23 @@ impl WasmApi {
         }
         Ok(())
     }
+
+    // Function to register the JavaScript callback from Vue
+    // Uses thread_local! storage for simpler, more efficient WASM code
+    #[wasm_bindgen(js_name = registerNodeSelectedCallback)]
+    pub fn register_node_selected_callback(&self, callback: Function) -> Result<(), JsValue> {
+        NODE_SELECTED_CALLBACK.with(|callback_cell| {
+            *callback_cell.borrow_mut() = Some(callback);
+        });
+
+        log::info!("WASM: Node selected callback registered successfully.");
+        Ok(())
+    }
 }
 
-// Asynchronously retrieves the WasmApi instance.
-/// This function resolves once the web application is fully initialized.
-/// Call this instead of `getWasmReadyPromise` and `getWasmApi`.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(js_name = getWasmApiAsync)]
 pub async fn get_wasm_api_async() -> Result<WasmApi, JsValue> {
-    // 1. Wait for the WASM core to be ready (event loop running).
     let (_, receiver) = WASM_READY_FLUME_CHANNEL.get()
         .ok_or_else(|| JsValue::from_str("WASM ready channel not initialized. Call `run_web()` first."))?;
 
@@ -438,8 +471,8 @@ pub async fn get_wasm_api_async() -> Result<WasmApi, JsValue> {
         .await
         .map_err(|e| JsValue::from_str(&format!("Failed to wait for WASM to be ready: {}", e)))?;
 
-    // 2. Now that it's ready, get the API instance. This is guaranteed to succeed.
     WASM_API_INSTANCE.get()
         .cloned()
         .ok_or_else(|| JsValue::from_str("WasmApi instance not found after WASM was ready. This is a bug."))
 }
+

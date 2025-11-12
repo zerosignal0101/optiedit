@@ -49,8 +49,6 @@ static WASM_READY_FLUME_CHANNEL: OnceCell<(flume::Sender<()>, flume::Receiver<()
 #[cfg(target_arch = "wasm32")]
 static CANVAS_READY_FLUME_CHANNEL: OnceCell<(flume::Sender<()>, flume::Receiver<()>)> = OnceCell::new();
 
-// --- 开始修复 ---
-
 // 使用 thread_local! 存储 JS 回调，更适合 WASM 单线程环境
 #[cfg(target_arch = "wasm32")]
 thread_local! {

@@ -1,0 +1,70 @@
+[package]
+name = "optiedit"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"] # cdylib 用于 WASM，rlib 用于本地
+
+[dependencies]
+# 开发基础库
+itertools = "0.14"
+cfg-if = "1.0"
+anyhow = "1.0"
+flume = "0.11"
+once_cell = "1.21"
+ahash = "0.8"
+
+# 可选：数据序列化（如果从 JS 接收复杂数据）
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# 日志记录
+env_logger = "0.11"
+log = "0.4"
+
+# 数据
+bytemuck = { version = "1.24", features = [
+    "extern_crate_alloc",
+    "min_const_generics",
+] }
+
+# 图形相关库
+glam = { version = "0.30", default-features = false, features = ["bytemuck"] }
+winit = "0.30"
+wgpu = { version = "27" }
+bevy_color = { version="0.17" }
+
+# 可选：文本渲染
+glyphon = { git = "https://github.com/grovesNL/glyphon.git", rev = "de4b5b8d4e52310be8df56d82a759593920acc04" }
+
+[dependencies.image]
+version = "0.24"
+default-features = false
+features = ["png", "jpeg"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4.0"
+instant = { version = "0.1", features = ["now"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1.7"
+console_log = "1.0"
+reqwest = { version = "0.11" }
+js-sys = { version = "0.3.78", default-features = false }
+wasm-bindgen = "=0.2.101"
+wasm-bindgen-futures = "0.4.51"
+web-sys = { version = "0.3.78", features = ["Document", "Window", "Element", "Location"] }
+instant = { version = "0.1", default-features = false, features = [
+    "now",
+    "wasm-bindgen",
+] }
+getrandom = { version = "0.3", default-features = false, features = [
+  "wasm_js",
+] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

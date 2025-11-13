@@ -52,6 +52,7 @@ pub struct TopologyRenderPipelines {
     pub node_pipeline: RenderPipeline,
     pub connection_pipeline: RenderPipeline,
     pub grid_pipeline: RenderPipeline,
+    pub arrow_pipeline: RenderPipeline,
     pub uniform_buffer: Buffer,
     pub uniform_bind_group_layout: BindGroupLayout,
     pub node_storage_bind_group_layout: BindGroupLayout,
@@ -63,6 +64,8 @@ pub struct TopologyRenderPipelines {
     pub connection_index_buffer: Buffer,
     pub node_instance_buffer: Buffer,
     pub connection_instance_buffer: Buffer,
+    pub arrow_vertex_buffer: Buffer,
+    pub arrow_instance_buffer: Buffer,
     pub grid_vertex_buffer: Buffer,
     pub grid_index_buffer: Buffer,
 }
@@ -224,10 +227,33 @@ impl TopologyRenderPipelines {
             &uniform_bind_group_layout,
         );
 
+        let arrow_pipeline = Self::create_arrow_pipeline(
+            device,
+            config,
+            &shaders.arrow_shader,
+            &uniform_bind_group_layout,
+        );
+
+        // Create arrow buffers
+        let arrow_vertex_buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("Arrow Vertex Buffer"),
+            size: (std::mem::size_of::<ArrowVertex>() * MAX_ARROWS * 3) as BufferAddress, // 3 vertices per arrow
+            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let arrow_instance_buffer = device.create_buffer(&BufferDescriptor {
+            label: Some("Arrow Instance Buffer"),
+            size: (std::mem::size_of::<ArrowInstance>() * MAX_ARROWS) as BufferAddress,
+            usage: BufferUsages::VERTEX | BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
         Self {
             node_pipeline,
             connection_pipeline,
             grid_pipeline,
+            arrow_pipeline,
             uniform_buffer,
             uniform_bind_group_layout,
             node_storage_bind_group_layout,
@@ -239,6 +265,8 @@ impl TopologyRenderPipelines {
             connection_index_buffer,
             node_instance_buffer,
             connection_instance_buffer,
+            arrow_vertex_buffer,
+            arrow_instance_buffer,
             grid_vertex_buffer,
             grid_index_buffer,
         }
@@ -480,6 +508,69 @@ impl TopologyRenderPipelines {
         if !connections.is_empty() {
             queue.write_buffer(&self.connection_instance_buffer, 0, bytemuck::cast_slice(connections));
         }
+    }
+
+    pub fn update_arrow_vertices(&self, queue: &Queue, arrow_vertices: &[ArrowVertex]) {
+        if !arrow_vertices.is_empty() {
+            queue.write_buffer(&self.arrow_vertex_buffer, 0, bytemuck::cast_slice(arrow_vertices));
+        }
+    }
+
+    fn create_arrow_pipeline(
+        device: &Device,
+        config: &SurfaceConfiguration,
+        shader: &ShaderModule,
+        uniform_bind_group_layout: &BindGroupLayout,
+    ) -> RenderPipeline {
+        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Arrow Pipeline Layout"),
+            bind_group_layouts: &[uniform_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Arrow Pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: VertexState {
+                module: shader,
+                entry_point: Some("vs_arrow"),
+                buffers: &[ArrowVertex::desc()],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(FragmentState {
+                module: shader,
+                entry_point: Some("fs_arrow"),
+                targets: &[Some(ColorTargetState {
+                    format: config.format,
+                    blend: Some(BlendState::ALPHA_BLENDING),
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                topology: PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: FrontFace::Ccw,
+                cull_mode: Some(Face::Back),
+                polygon_mode: PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: CompareFunction::LessEqual,
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
+            }),
+            multisample: MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+            cache: None,
+        })
     }
 }
 

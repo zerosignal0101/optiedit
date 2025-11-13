@@ -3,10 +3,12 @@
 
 use log::{debug, warn};
 use crate::render::pipelines::{TopologyRenderPipelines, Uniforms};
-use crate::render::vertex_types::{NodeVertex, ConnectionVertex};
+use crate::render::vertex_types::{NodeVertex, ConnectionVertex, ArrowInstance, ArrowVertex};
 use crate::render::text_system::TopologyTextSystem;
-use crate::config::{ColorTheme, NodeType, NodeState, get_grid_config, get_color_theme};
+use crate::config::{ColorTheme, NodeType, NodeState, get_grid_config, get_color_theme, ConnectionType};
 use crate::scene::network::FullTopologyData;
+use crate::scene::element::ElementData;
+use crate::scene::arrow_positioning::calculate_arrow_positions;
 use bevy_color::ColorToComponents;
 use wgpu::*;
 
@@ -16,6 +18,7 @@ pub struct TopologyRenderer {
     uniforms: Uniforms,
     nodes: Vec<NodeVertex>,
     connections: Vec<ConnectionVertex>,
+    arrows: Vec<ArrowVertex>,
     topology_data: Option<FullTopologyData>,
     text_system: TopologyTextSystem,
     node_storage_bind_group: Option<wgpu::BindGroup>,
@@ -47,6 +50,7 @@ impl TopologyRenderer {
             uniforms,
             nodes: Vec::new(),
             connections: Vec::new(),
+            arrows: Vec::new(),
             topology_data: None,
             text_system,
             node_storage_bind_group: None,
@@ -67,12 +71,16 @@ impl TopologyRenderer {
         // Clear existing vertices
         self.nodes.clear();
         self.connections.clear();
+        self.arrows.clear();
 
-        // Load JSON nodes (the problematic data)
+        // Load JSON nodes
         self.load_json_nodes(&topology);
 
-        // Load JSON connections to see the problem
+        // Load JSON connections
         self.load_json_connections(&topology);
+
+        // Generate arrows based on connections and node positions
+        self.generate_arrows(&topology);
     }
 
     fn load_json_nodes(&mut self, topology: &FullTopologyData) {
@@ -118,8 +126,10 @@ impl TopologyRenderer {
                 .copied()
                 .unwrap_or((0.0, 0.0));
 
-        
-            self.connections.push(ConnectionVertex::new(
+            // Default to directed connections for JSON data
+            let connection_type = ConnectionType::Directed;
+
+            self.connections.push(ConnectionVertex::with_direction(
                 start_x,
                 start_y,
                 end_x,
@@ -127,8 +137,64 @@ impl TopologyRenderer {
                 self.theme.connection_normal,
                 8.0,  // Line width
                 0,    // Normal state
+                connection_type as u32,
+                15.0, // Arrow size
             ));
         }
+    }
+
+    fn generate_arrows(&mut self, topology: &FullTopologyData) {
+        println!("Generating arrows for {} connections", topology.connections.len());
+
+        // Create element lookup map
+        let mut element_map = std::collections::HashMap::new();
+        for element in &topology.elements {
+            element_map.insert(&element.element_id, element);
+        }
+
+        for (connection_id, connection) in topology.connections.iter().enumerate() {
+            // Get the connected elements
+            if let (Some(from_element), Some(to_element)) = (
+                element_map.get(&connection.from_node),
+                element_map.get(&connection.to_node)
+            ) {
+                // Determine connection type - for now, default to directed
+                let connection_type = ConnectionType::Directed;
+
+                // Calculate arrow positions using the arrow positioning system
+                let arrow_positions = calculate_arrow_positions(from_element, to_element, connection_type);
+
+                // Generate arrow vertices for each position
+                for (arrow_index, arrow_pos) in arrow_positions.iter().enumerate() {
+                    let arrow_type = match connection_type {
+                        ConnectionType::Directed => 1, // End arrow
+                        ConnectionType::Bidirectional => {
+                            // Different types for start vs end arrows
+                            if arrow_index == 0 { 0 } else { 1 } // 0=start, 1=end
+                        }
+                        ConnectionType::Undirected => continue, // No arrows for undirected
+                    };
+
+                    let arrow_instance = ArrowInstance::new(
+                        arrow_pos.tip_position.0,
+                        arrow_pos.tip_position.1,
+                        arrow_pos.base_position.0,
+                        arrow_pos.base_position.1,
+                        self.theme.connection_normal,
+                        15.0, // Arrow size
+                        connection_id as u32,
+                        arrow_type,
+                    );
+
+                    // Generate triangle vertices for this arrow
+                    let arrow_vertices = arrow_instance.generate_vertices();
+                    self.arrows.extend_from_slice(&arrow_vertices);
+                }
+            }
+        }
+
+        println!("Generated {} arrow vertices ({} arrows)",
+                 self.arrows.len(), self.arrows.len() / 3);
     }
 
     pub fn update_camera(&mut self, projection_matrix: glam::Mat4, view_matrix: glam::Mat4) {
@@ -146,33 +212,287 @@ impl TopologyRenderer {
     }
 
     pub fn create_test_connections(&mut self, device: &Device) {
-        // Create a few test connections in different positions
-        let test_connections = [
-            (-100.0, -100.0, 100.0, 100.0),   // Diagonal from bottom-left to top-right
-            (-100.0, 100.0, 100.0, -100.0),  // Diagonal from top-left to bottom-right
-            (0.0, -150.0, 0.0, 150.0),       // Vertical line
-            (-150.0, 0.0, 150.0, 0.0),       // Horizontal line
+        println!("Creating comprehensive test connections with directional visualization");
+
+        // Create test nodes at different positions with different types
+        let test_nodes = [
+            // Node positions and types: (x, y, node_type_str, node_type_enum)
+            (-200.0, -200.0, "edfa", crate::config::NodeType::Edfa),
+            (0.0, -200.0, "transceiver", crate::config::NodeType::Transceiver),
+            (200.0, -200.0, "raman_fiber", crate::config::NodeType::RamanFiber),
+            (-200.0, 0.0, "roadm", crate::config::NodeType::Roadm),
+            (0.0, 0.0, "fiber", crate::config::NodeType::Fiber),
+            (200.0, 0.0, "fused", crate::config::NodeType::Fused),
+            (-200.0, 200.0, "edfa", crate::config::NodeType::Edfa),
+            (0.0, 200.0, "transceiver", crate::config::NodeType::Transceiver),
+            (200.0, 200.0, "raman_fiber", crate::config::NodeType::RamanFiber),
         ];
 
-        for (start_x, start_y, end_x, end_y) in test_connections.iter() {
-            self.connections.push(ConnectionVertex::new(
-                *start_x,
-                *start_y,
-                *end_x,
-                *end_y,
-                self.theme.connection_normal,
-                8.0,  // Line width
-                0,    // Normal state
-            ));
+        // Create test nodes
+        for (x, y, node_type_str, node_type_enum) in &test_nodes {
+            let size = ColorTheme::get_node_size(*node_type_enum);
+            let z_index = ColorTheme::get_node_z_index(*node_type_enum);
+            let border_width = match node_type_enum {
+                NodeType::Edfa => 2.0,
+                _ => 0.0,
+            };
+
+            let node_vertex = NodeVertex::new(
+                *x, *y,
+                size.0, size.1,
+                self.theme.get_node_color(*node_type_enum, NodeState::Normal),
+                *node_type_enum as u32,
+                NodeState::Normal as u32,
+                border_width,
+                z_index,
+            );
+
+            self.nodes.push(node_vertex);
         }
+
+        // Create test connections with different types to verify arrow rendering
+        let test_connections = [
+            // Directed connections (should show arrows at end)
+            (0, 1, ConnectionType::Directed),   // Left to Center
+            (1, 2, ConnectionType::Directed),   // Center to Right
+            (3, 4, ConnectionType::Directed),   // Middle Left to Middle Center
+            (4, 5, ConnectionType::Directed),   // Middle Center to Middle Right
+            (6, 7, ConnectionType::Directed),   // Top Left to Top Center
+            (7, 8, ConnectionType::Directed),   // Top Center to Top Right
+
+            // Bidirectional connections (should show arrows at both ends)
+            (0, 3, ConnectionType::Bidirectional), // Vertical bidirectional
+            (3, 6, ConnectionType::Bidirectional), // Vertical bidirectional
+            (2, 5, ConnectionType::Bidirectional), // Vertical bidirectional
+            (5, 8, ConnectionType::Bidirectional), // Vertical bidirectional
+
+            // Cross connections for testing arrow positioning on different node types
+            (0, 4, ConnectionType::Directed),   // EDFAs to Fiber
+            (2, 4, ConnectionType::Directed),   // Raman to Fiber
+            (4, 7, ConnectionType::Directed),   // Fiber to Transceiver
+            (6, 8, ConnectionType::Bidirectional), // EDFAs to Raman (bidirectional)
+        ];
+
+        println!("Creating {} test connections", test_connections.len());
+
+        for (from_idx, to_idx, connection_type) in &test_connections {
+            if let (Some(from_node), Some(to_node)) = (test_nodes.get(*from_idx), test_nodes.get(*to_idx)) {
+                let (start_x, start_y, _, _) = from_node;
+                let (end_x, end_y, _, _) = to_node;
+
+                self.connections.push(ConnectionVertex::with_direction(
+                    *start_x,
+                    *start_y,
+                    *end_x,
+                    *end_y,
+                    self.theme.connection_normal,
+                    8.0,  // Line width
+                    0,    // Normal state
+                    *connection_type as u32,
+                    15.0, // Arrow size
+                ));
+            }
+        }
+
+        // Generate arrows for these test connections
+        self.generate_test_arrows(&test_connections);
 
         // Create storage bind groups after adding test connections
         self.create_storage_bind_groups(device);
+
+        println!("Created {} test nodes and {} test connections with arrows",
+                 self.nodes.len(), self.connections.len());
+    }
+
+    // New function: standalone arrow rendering test
+    pub fn create_arrow_rendering_test(&mut self, device: &Device) {
+        println!("Creating simple arrow rendering test - standalone arrows only");
+
+        // Clear any existing arrows and nodes
+        self.arrows.clear();
+        self.nodes.clear();
+        self.connections.clear();
+
+        // === SIMPLE ARROW GENERATOR FOR RENDERING TESTING ===
+        // Create multiple arrows at different positions, sizes, and orientations
+        // This bypasses all connection/node logic to test pure arrow rendering
+
+        // Simplified test: arrows centered around origin with clear separation
+        let test_arrows = [
+            // (tip_x, tip_y, base_x, base_y, arrow_type, description)
+            // Arrows very close to center - should all be visible
+            (0.0, 0.0, -30.0, 0.0, 1, "Right arrow at center"),
+            (0.0, 50.0, -30.0, 50.0, 1, "Right arrow above center"),
+            (0.0, -50.0, -30.0, -50.0, 1, "Right arrow below center"),
+            (50.0, 0.0, 50.0, -30.0, 1, "Up arrow to the right"),
+            (-50.0, 0.0, -50.0, 30.0, 1, "Down arrow to the left"),
+
+            // Slightly further out but still central
+            (100.0, 0.0, 70.0, 0.0, 0, "Left arrow (type 0)"),
+            (0.0, 100.0, 0.0, 70.0, 1, "Down arrow top"),
+            (-100.0, 0.0, -70.0, 0.0, 1, "Right arrow left"),
+            (0.0, -100.0, 0.0, -70.0, 1, "Up arrow bottom"),
+
+            // Diagonal arrows
+            (50.0, 50.0, 20.0, 20.0, 1, "Diagonal down-right"),
+            (-50.0, 50.0, -20.0, 20.0, 1, "Diagonal down-left"),
+            (50.0, -50.0, 20.0, -20.0, 1, "Diagonal up-right"),
+            (-50.0, -50.0, -20.0, -20.0, 1, "Diagonal up-left"),
+
+            // Type 2 arrows (should have different appearance)
+            (150.0, 0.0, 150.0, -30.0, 2, "Type 2 arrow right"),
+            (-150.0, 0.0, -150.0, 30.0, 2, "Type 2 arrow left"),
+        ];
+
+        println!("Generating {} standalone test arrows", test_arrows.len());
+
+        for (i, (tip_x, tip_y, base_x, base_y, arrow_type, description)) in test_arrows.iter().enumerate() {
+            println!("Arrow {}: tip=({:.1}, {:.1}), base=({:.1}, {:.1}), type={} - {}",
+                     i, tip_x, tip_y, base_x, base_y, arrow_type, description);
+
+            let arrow_instance = ArrowInstance::new(
+                *tip_x,
+                *tip_y,
+                *base_x,
+                *base_y,
+                self.theme.connection_normal,
+                20.0, // Arrow size - make them bigger for visibility
+                i as u32,
+                *arrow_type,
+            );
+
+            // Generate triangle vertices for this arrow
+            let arrow_vertices = arrow_instance.generate_vertices();
+            self.arrows.extend_from_slice(&arrow_vertices);
+
+            println!("  Generated {} vertices for arrow {}", arrow_vertices.len(), i);
+        }
+
+        println!("FINAL: Generated {} arrow vertices ({} arrows)",
+                 self.arrows.len(), self.arrows.len() / 3);
+
+        // Print debug info about first few arrow vertices
+        if !self.arrows.is_empty() {
+            println!("First few arrow vertices:");
+            for (i, vertex) in self.arrows.iter().take(9).enumerate() {
+                println!("  Vertex {}: pos=({:.1}, {:.1})", i, vertex.position[0], vertex.position[1]);
+            }
+        }
+
+        // Create storage bind groups for arrow rendering
+        self.create_storage_bind_groups(device);
+
+        println!("Created {} standalone arrows for rendering test", test_arrows.len());
+    }
+
+    fn generate_test_arrows(&mut self, test_connections: &[(usize, usize, ConnectionType)]) {
+        println!("Generating arrows for {} test connections", self.connections.len());
+
+        // Create mock ElementData for test nodes
+        let mut test_elements = Vec::new();
+        for (i, node) in self.nodes.iter().enumerate() {
+            let element_type_str = match crate::config::NodeType::try_from(node.node_type) {
+                Ok(NodeType::Edfa) => "edfa",
+                Ok(NodeType::Roadm) => "roadm",
+                Ok(NodeType::Transceiver) => "transceiver",
+                Ok(NodeType::RamanFiber) => "raman_fiber",
+                Ok(NodeType::Fiber) => "fiber",
+                Ok(NodeType::Fused) => "fused",
+                Err(_) => "raman_fiber",
+            };
+
+            let element = crate::scene::element::ElementData {
+                name: format!("Test Node {}", i),
+                node_type: element_type_str.to_string(),
+                type_variety: "standard".to_string(),
+                metadata: crate::scene::element::Metadata {
+                    location: crate::scene::element::Location {
+                        x: node.position[0],
+                        y: node.position[1],
+                    },
+                },
+                element_id: format!("test_node_{}", i),
+            };
+            test_elements.push(element);
+            println!("Test element {}: type={}, pos=({:.1}, {:.1})",
+                     i, element_type_str, node.position[0], node.position[1]);
+        }
+
+        // Generate arrows for each connection using correct indices
+        for (connection_id, (from_idx, to_idx, connection_type)) in test_connections.iter().enumerate() {
+            println!("Connection {}: from_idx={}, to_idx={}, type={:?}",
+                     connection_id, from_idx, to_idx, connection_type);
+
+            // Get the corresponding connections from our connections array
+            if let Some(connection) = self.connections.get(connection_id) {
+                if let (Some(from_element), Some(to_element)) = (
+                    test_elements.get(*from_idx),
+                    test_elements.get(*to_idx)
+                ) {
+                    // Calculate arrow positions
+                    let arrow_positions = calculate_arrow_positions(from_element, to_element, *connection_type);
+                    println!("  Arrow positions calculated: {} positions", arrow_positions.len());
+
+                    // Generate arrow vertices for each position
+                    for (arrow_index, arrow_pos) in arrow_positions.iter().enumerate() {
+                        let arrow_type = match connection_type {
+                            ConnectionType::Directed => 1, // End arrow
+                            ConnectionType::Bidirectional => {
+                                // Different types for start vs end arrows
+                                if arrow_index == 0 { 0 } else { 1 } // 0=start, 1=end
+                            }
+                            ConnectionType::Undirected => continue, // No arrows for undirected
+                        };
+
+                        println!("    Arrow {}: tip=({:.1}, {:.1}), base=({:.1}, {:.1}), type={}",
+                                 arrow_index, arrow_pos.tip_position.0, arrow_pos.tip_position.1,
+                                 arrow_pos.base_position.0, arrow_pos.base_position.1, arrow_type);
+
+                        let arrow_instance = ArrowInstance::new(
+                            arrow_pos.tip_position.0,
+                            arrow_pos.tip_position.1,
+                            arrow_pos.base_position.0,
+                            arrow_pos.base_position.1,
+                            self.theme.connection_normal,
+                            15.0, // Arrow size
+                            connection_id as u32,
+                            arrow_type,
+                        );
+
+                        // Generate triangle vertices for this arrow
+                        let arrow_vertices = arrow_instance.generate_vertices();
+                        let old_arrow_count = self.arrows.len() / 3;
+                        self.arrows.extend_from_slice(&arrow_vertices);
+                        let new_arrow_count = self.arrows.len() / 3;
+                        println!("    Generated {} vertices, arrow count: {} -> {}",
+                                 arrow_vertices.len(), old_arrow_count, new_arrow_count);
+                    }
+                } else {
+                    println!("  ERROR: Could not find elements for connection!");
+                }
+            } else {
+                println!("  ERROR: Could not find connection data!");
+            }
+        }
+
+        println!("FINAL: Generated {} arrow vertices ({} arrows)",
+                 self.arrows.len(), self.arrows.len() / 3);
+
+        // Print some debug info about arrow vertices
+        if !self.arrows.is_empty() {
+            println!("First few arrow vertices:");
+            for (i, vertex) in self.arrows.iter().take(9).enumerate() {
+                println!("  Vertex {}: pos=({:.1}, {:.1})", i, vertex.position[0], vertex.position[1]);
+            }
+        }
     }
 
     pub fn render<'a>(&'a self, render_pass: &mut RenderPass<'a>) {
         // Update uniforms
         render_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
+
+        // === NORMAL RENDERING ORDER ===
+        // Restore full rendering pipeline now that arrow visibility is fixed
 
         // Render grid (background)
         self.render_grid(render_pass);
@@ -180,7 +500,10 @@ impl TopologyRenderer {
         // Render connections
         self.render_connections(render_pass);
 
-        // Render nodes
+        // Render arrows on top of connections
+        self.render_arrows(render_pass);
+
+        // Render nodes (on top of arrows)
         self.render_nodes(render_pass);
 
         // Render text labels (placeholder)
@@ -264,6 +587,18 @@ impl TopologyRenderer {
         render_pass.draw_indexed(0..6, 0, 0..num_connections);
     }
 
+    fn render_arrows(&self, render_pass: &mut RenderPass) {
+        if self.arrows.is_empty() {
+            return;
+        }
+
+        render_pass.set_pipeline(&self.pipelines.arrow_pipeline);
+        render_pass.set_vertex_buffer(0, self.pipelines.arrow_vertex_buffer.slice(..));
+
+        let num_vertices = self.arrows.len() as u32;
+        render_pass.draw(0..num_vertices, 0..1);
+    }
+
     fn render_nodes(&self, render_pass: &mut RenderPass) {
         if self.nodes.is_empty() {
             return;
@@ -296,6 +631,11 @@ impl TopologyRenderer {
 
         // Update connection instances
         self.pipelines.update_connection_instances(queue, &self.connections);
+
+        // Update arrow vertices
+        if !self.arrows.is_empty() {
+            self.pipelines.update_arrow_vertices(queue, &self.arrows);
+        }
     }
 
     pub fn get_topology(&self) -> Option<&FullTopologyData> {

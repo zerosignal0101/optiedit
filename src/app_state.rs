@@ -153,6 +153,10 @@ impl State {
         #[allow(unused_mut)]
         let mut camera = Camera::new(size.width, size.height);
 
+        // Set initial camera to show our test data (range: -200 to 200)
+        camera.zoom = 0.01;  // Zoom out to see the full test area
+        camera.position = glam::Vec2::new(0.0, 0.0);  // Center on origin
+
         let depth_texture = crate::texture::Texture::create_depth_texture(&device, &config, "depth_texture");
 
         // Create topology renderer
@@ -215,6 +219,19 @@ impl State {
         // Load the sample pan_europe_network.json
         let sample_json = include_str!("../assets/data/pan_europe_network.json");
         self.load_topology_data(sample_json)
+    }
+
+    pub fn load_test_topology(&mut self) -> anyhow::Result<()> {
+        // Create test connections with directional arrows for testing
+        self.topology_renderer.create_test_connections(&self.device);
+        Ok(())
+    }
+
+    // New function: arrow-only rendering test
+    pub fn load_arrow_test(&mut self) -> anyhow::Result<()> {
+        // Create standalone arrows for rendering testing
+        self.topology_renderer.create_arrow_rendering_test(&self.device);
+        Ok(())
     }
 
     pub fn update(&mut self, dt: Duration) -> bool {

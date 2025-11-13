@@ -357,6 +357,16 @@ impl ApplicationHandler<UserCommand> for App {
                                 info!("Topology loaded successfully!");
                                 needs_redraw = true;
                             }
+                        }
+                        KeyCode::KeyA => {
+                            // Load arrow test on 'A' key press
+                            info!("Loading arrow rendering test...");
+                            if let Err(e) = state.load_arrow_test() {
+                                error!("Failed to load arrow test: {}", e);
+                            } else {
+                                info!("Arrow test loaded successfully!");
+                                needs_redraw = true;
+                            }
                         },
                         _ => {}
                     }

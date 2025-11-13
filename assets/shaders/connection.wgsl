@@ -118,7 +118,7 @@ fn fs_connection(input: VertexOutput) -> @location(0) vec4<f32> {
         color = color * 1.3; // Brighten selected connections
     }
 
-  // 根据标志，将线性颜色转换为 sRGB 颜色
+    // 根据标志，将线性颜色转换为 sRGB 颜色
     if uniforms.needs_srgb_output_conversion == 1u {
         color.r = linear_to_srgb(color.r);
         color.g = linear_to_srgb(color.g);

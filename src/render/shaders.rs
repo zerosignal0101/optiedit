@@ -6,6 +6,7 @@ pub struct ShaderLibrary {
     pub node_shader: wgpu::ShaderModule,
     pub connection_shader: wgpu::ShaderModule,
     pub grid_shader: wgpu::ShaderModule,
+    pub arrow_shader: wgpu::ShaderModule,
 }
 
 impl ShaderLibrary {
@@ -14,11 +15,13 @@ impl ShaderLibrary {
         let node_shader = Self::create_shader(device, include_str!("../../assets/shaders/node.wgsl"), "Node Shader");
         let connection_shader = Self::create_shader(device, include_str!("../../assets/shaders/connection.wgsl"), "Connection Shader");
         let grid_shader = Self::create_shader(device, include_str!("../../assets/shaders/grid.wgsl"), "Grid Shader");
+        let arrow_shader = Self::create_shader(device, include_str!("../../assets/shaders/arrow.wgsl"), "Arrow Shader");
 
         Self {
             node_shader,
             connection_shader,
             grid_shader,
+            arrow_shader,
         }
     }
 

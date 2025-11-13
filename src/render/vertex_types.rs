@@ -95,12 +95,12 @@ impl NodeVertex {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct ConnectionVertex {
-    pub start_pos: [f32; 2],   // Start position (x, y) - offset 0, 8 bytes
-    pub end_pos: [f32; 2],     // End position (x, y) - offset 8, 8 bytes
-    pub color: [f32; 4],       // RGBA color - offset 16, 16 bytes
-    pub width: f32,            // Line width in pixels - offset 32, 4 bytes
-    pub state: u32,            // Connection state (normal, selected) - offset 36, 4 bytes
-    pub _padding: [u32; 2],    // Padding to ensure 16-byte alignment - offset 40, 8 bytes
+    pub start_pos: [f32; 2],
+    pub end_pos: [f32; 2],
+    pub color: [f32; 4],
+    pub width: f32,
+    pub state: u32,
+    pub _padding: [u32; 2],
 }
 
 impl ConnectionVertex {
@@ -121,6 +121,28 @@ impl ConnectionVertex {
             width,
             state,
             _padding: [0, 0], // Initialize padding to zero
+        }
+    }
+
+    pub fn with_direction(
+        start_x: f32,
+        start_y: f32,
+        end_x: f32,
+        end_y: f32,
+        color: Color,
+        width: f32,
+        state: u32,
+        connection_type: u32,
+        arrow_size: f32,
+    ) -> Self {
+        let color: [f32; 4] = bevy_color::LinearRgba::from(color).to_f32_array();
+        Self {
+            start_pos: [start_x, start_y],
+            end_pos: [end_x, end_y],
+            color,
+            width,
+            state,
+            _padding: [connection_type, arrow_size as u32], // Use padding fields for connection data
         }
     }
 
@@ -277,3 +299,146 @@ pub const CONNECTION_VERTEX_BUFFER_LAYOUT: wgpu::VertexBufferLayout<'_> = wgpu::
 // Constants for rendering
 pub const MAX_NODES: usize = 2000;
 pub const MAX_CONNECTIONS: usize = 5000;
+pub const MAX_ARROWS: usize = 10000; // Each connection can have up to 2 arrows
+
+// Arrow rendering vertex types for independent arrow rendering system
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct ArrowVertex {
+    pub position: [f32; 2],        // Arrow triangle vertex position
+    _padding1: u32,                // Padding for 16-byte alignment
+    _padding2: u32,                // Padding for 16-byte alignment
+    pub color: [f32; 4],           // Arrow color (RGBA) - now 16-byte aligned at offset 16
+    pub arrow_data: [f32; 2],      // [connection_id, arrow_type] where arrow_type: 0=start, 1=end, 2=both
+    _padding3: [u32; 2],           // Padding to make total size 16-byte aligned (48 bytes total)
+}
+
+impl ArrowVertex {
+    pub fn new(x: f32, y: f32, color: Color, connection_id: u32, arrow_type: u32) -> Self {
+        let color: [f32; 4] = bevy_color::LinearRgba::from(color).to_f32_array();
+        Self {
+            position: [x, y],
+            _padding1: 0,
+            _padding2: 0,
+            color,
+            arrow_data: [connection_id as f32, arrow_type as f32],
+            _padding3: [0, 0],
+        }
+    }
+
+    pub fn desc<'a>() -> wgpu::VertexBufferLayout<'a> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ArrowVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex, // Each vertex is unique
+            attributes: &[
+                // Position
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // Color (now at offset 16 due to padding)
+                wgpu::VertexAttribute {
+                    offset: 16, // position(8) + padding1(4) + padding2(4) = 16
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                // Arrow data (at offset 32)
+                wgpu::VertexAttribute {
+                    offset: 32, // color(16) = 32
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+            ],
+        }
+    }
+}
+
+// Arrow instance data for storage buffer (similar to ConnectionVertex but arrow-specific)
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct ArrowInstance {
+    pub tip_position: [f32; 2],    // Arrow tip position (on node edge)
+    pub base_position: [f32; 2],   // Arrow base position (slightly away from node)
+    pub direction: [f32; 2],       // Normalized direction vector
+    pub color: [f32; 4],           // Arrow color
+    pub size: f32,                 // Arrow size (width and length)
+    pub connection_id: u32,        // Associated connection ID
+    pub arrow_type: u32,           // Arrow type: 0=start, 1=end, 2=both
+    _padding: u32,                 // Padding for 16-byte alignment
+}
+
+impl ArrowInstance {
+    pub fn new(
+        tip_x: f32,
+        tip_y: f32,
+        base_x: f32,
+        base_y: f32,
+        color: Color,
+        size: f32,
+        connection_id: u32,
+        arrow_type: u32,
+    ) -> Self {
+        let color: [f32; 4] = bevy_color::LinearRgba::from(color).to_f32_array();
+        let tip = [tip_x, tip_y];
+        let base = [base_x, base_y];
+        let direction = [
+            tip_x - base_x,
+            tip_y - base_y,
+        ];
+        let dir_length = (direction[0] * direction[0] + direction[1] * direction[1]).sqrt();
+        let normalized_dir = if dir_length > 0.0 {
+            [direction[0] / dir_length, direction[1] / dir_length]
+        } else {
+            [0.0, 0.0]
+        };
+
+        Self {
+            tip_position: tip,
+            base_position: base,
+            direction: normalized_dir,
+            color,
+            size,
+            connection_id,
+            arrow_type,
+            _padding: 0,
+        }
+    }
+
+    // Generate triangle vertices for this arrow instance
+    pub fn generate_vertices(&self) -> [ArrowVertex; 3] {
+        // Calculate perpendicular vector for arrow width
+        let perp = [-self.direction[1], self.direction[0]];
+
+        // Arrow triangle vertices
+        // 1. Tip point
+        let v1 = ArrowVertex::new(
+            self.tip_position[0],
+            self.tip_position[1],
+            bevy_color::Color::srgb(self.color[0], self.color[1], self.color[2]),
+            self.connection_id,
+            self.arrow_type,
+        );
+
+        // 2. Base left corner
+        let v2 = ArrowVertex::new(
+            self.base_position[0] + perp[0] * self.size * 0.5,
+            self.base_position[1] + perp[1] * self.size * 0.5,
+            bevy_color::Color::srgb(self.color[0], self.color[1], self.color[2]),
+            self.connection_id,
+            self.arrow_type,
+        );
+
+        // 3. Base right corner
+        let v3 = ArrowVertex::new(
+            self.base_position[0] - perp[0] * self.size * 0.5,
+            self.base_position[1] - perp[1] * self.size * 0.5,
+            bevy_color::Color::srgb(self.color[0], self.color[1], self.color[2]),
+            self.connection_id,
+            self.arrow_type,
+        );
+
+        [v1, v2, v3]
+    }
+}

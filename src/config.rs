@@ -30,6 +30,25 @@ pub enum NodeState {
     Selected,
 }
 
+/// Connection types for directional visualization
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionType {
+    Undirected = 0,    // Simple line without direction
+    Directed = 1,      // Line with arrow showing direction
+    Bidirectional = 2, // Line with arrows on both ends
+}
+
+impl ConnectionType {
+    pub fn from_u32(value: u32) -> Self {
+        match value {
+            0 => ConnectionType::Undirected,
+            1 => ConnectionType::Directed,
+            2 => ConnectionType::Bidirectional,
+            _ => ConnectionType::Directed, // Default fallback
+        }
+    }
+}
+
 /// Grid configuration parameters
 #[derive(Debug, Clone)]
 pub struct GridConfig {

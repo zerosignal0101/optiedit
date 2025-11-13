@@ -23,7 +23,7 @@ pub struct TopologyRenderer {
 }
 
 impl TopologyRenderer {
-    pub fn new(device: &Device, queue: &Queue, config: &SurfaceConfiguration) -> Self {
+    pub fn new(device: &Device, queue: &Queue, config: &SurfaceConfiguration, needs_srgb_conversion: bool) -> Self {
         // Create shaders
         let shaders = crate::render::shaders::ShaderLibrary::new(device);
 
@@ -36,6 +36,7 @@ impl TopologyRenderer {
         // Create uniforms
         let mut uniforms = Uniforms::new();
         uniforms.update_screen_size(config.width as f32, config.height as f32);
+        uniforms.set_srgb_conversion(needs_srgb_conversion);
 
         // Create text system
         let text_system = TopologyTextSystem::new(device, queue, config);

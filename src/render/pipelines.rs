@@ -13,7 +13,7 @@ pub struct Uniforms {
     pub view_matrix: [[f32; 4]; 4],
     pub screen_size: [f32; 2],
     pub time: f32,
-    _padding: [f32; 1], // Padding for alignment
+    pub needs_srgb_output_conversion: u32,
 }
 
 impl Uniforms {
@@ -23,7 +23,7 @@ impl Uniforms {
             view_matrix: glam::Mat4::IDENTITY.to_cols_array_2d(),
             screen_size: [0.0, 0.0],
             time: 0.0,
-            _padding: [0.0],
+            needs_srgb_output_conversion: 0,
         }
     }
 
@@ -41,6 +41,10 @@ impl Uniforms {
 
     pub fn update_time(&mut self, time: f32) {
         self.time = time;
+    }
+
+    pub fn set_srgb_conversion(&mut self, needs_conversion: bool) {
+        self.needs_srgb_output_conversion = if needs_conversion { 1 } else { 0 };
     }
 }
 

@@ -10,9 +10,9 @@ use glam::Vec2;
 use wgpu::util::DeviceExt;
 
 
-use crate::camera::{Camera, CameraUniform};
+use crate::camera::Camera;
 use crate::scene::renderer::TopologyRenderer;
-use crate::scene::network::{FullTopologyData};
+use crate::scene::network::FullTopologyData;
 use crate::config::init_config;
 
 
@@ -32,9 +32,6 @@ pub struct State {
     pub glyphon_buffers: Vec<glyphon::Buffer>,
 
     pub camera: Camera,
-    pub camera_buffer: wgpu::Buffer,
-    pub camera_bind_group: wgpu::BindGroup,
-    pub camera_uniform: CameraUniform,
     pub camera_needs_update: bool,
 
     // Depth texture
@@ -155,51 +152,11 @@ impl State {
 
         #[allow(unused_mut)]
         let mut camera = Camera::new(size.width, size.height);
-        let camera_uniform = CameraUniform {
-            view_proj: camera.build_view_projection_matrix().to_cols_array_2d(),
-            needs_srgb_output_conversion: needs_shader_srgb_output_conversion as u32,
-            _padding: [0; 3],
-        };
-
-        let camera_buffer = device.create_buffer_init(
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("Camera Buffer"),
-                contents: bytemuck::cast_slice(&[camera_uniform]),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            }
-        );
-
-        let camera_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }
-            ],
-            label: Some("Camera Bind Group Layout"),
-        });
-
-        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &camera_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: camera_buffer.as_entire_binding(),
-                }
-            ],
-            label: Some("Camera Bind Group"),
-        });
 
         let depth_texture = crate::texture::Texture::create_depth_texture(&device, &config, "depth_texture");
 
         // Create topology renderer
-        let mut topology_renderer = TopologyRenderer::new(&device, &queue, &config);
+        let mut topology_renderer = TopologyRenderer::new(&device, &queue, &config, needs_shader_srgb_output_conversion);
 
         // Create test connections for debugging
         debug!("Creating test connections...");
@@ -212,7 +169,7 @@ impl State {
             surface, device, queue, config, is_surface_configured: false,
             glyphon_font_system, glyphon_swash_cache, glyphon_viewport,
             glyphon_atlas, glyphon_renderer, glyphon_buffers,
-            camera, camera_buffer, camera_bind_group, camera_uniform, camera_needs_update: true,
+            camera, camera_needs_update: true,
             depth_texture,
             topology_renderer,
             mouse_current_pos_screen: Vec2::ZERO, is_mouse_left_pressed: false,
@@ -264,12 +221,6 @@ impl State {
         let mut needs_redraw = false;
 
         if self.camera_needs_update {
-            self.camera_uniform.view_proj = self.camera.build_view_projection_matrix().to_cols_array_2d();
-            self.queue.write_buffer(
-                &self.camera_buffer,
-                0,
-                bytemuck::cast_slice(&[self.camera_uniform]),
-            );
             self.camera_needs_update = false;
             needs_redraw = true;
         }

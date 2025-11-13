@@ -1,5 +1,5 @@
 // Shader management system for WebGPU topology rendering
-// This module loads WGSL shaders from external files
+// This module embeds WGSL shaders using include_str! for WASM compatibility
 
 // Shader compilation helper
 pub struct ShaderLibrary {
@@ -10,10 +10,10 @@ pub struct ShaderLibrary {
 
 impl ShaderLibrary {
     pub fn new(device: &wgpu::Device) -> Self {
-        // Load shaders from external WGSL files
-        let node_shader = Self::load_shader(device, "assets/shaders/node.wgsl", "Node Shader");
-        let connection_shader = Self::load_shader(device, "assets/shaders/connection.wgsl", "Connection Shader");
-        let grid_shader = Self::load_shader(device, "assets/shaders/grid.wgsl", "Grid Shader");
+        // Create shaders from embedded source code using include_str!
+        let node_shader = Self::create_shader(device, include_str!("../../assets/shaders/node.wgsl"), "Node Shader");
+        let connection_shader = Self::create_shader(device, include_str!("../../assets/shaders/connection.wgsl"), "Connection Shader");
+        let grid_shader = Self::create_shader(device, include_str!("../../assets/shaders/grid.wgsl"), "Grid Shader");
 
         Self {
             node_shader,
@@ -22,14 +22,10 @@ impl ShaderLibrary {
         }
     }
 
-    fn load_shader(device: &wgpu::Device, path: &str, label: &str) -> wgpu::ShaderModule {
-        // Load WGSL shader from file
-        let shader_source = std::fs::read_to_string(path)
-            .unwrap_or_else(|_| panic!("Failed to load shader file: {}", path));
-
+    fn create_shader(device: &wgpu::Device, source: &str, label: &str) -> wgpu::ShaderModule {
         let shader_desc = wgpu::ShaderModuleDescriptor {
             label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         };
 
         device.create_shader_module(shader_desc)

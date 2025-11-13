@@ -3,9 +3,19 @@ struct Uniforms {
     view_matrix: mat4x4<f32>,
     screen_size: vec2<f32>,
     time: f32,
+    needs_srgb_output_conversion: u32,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+
+// 转换线性颜色到 sRGB 颜色（用于在非 sRGB 表面上正确显示）
+fn linear_to_srgb(c: f32) -> f32 {
+    if c < 0.0031308 { // This value is 0.04045 / 12.92
+        return c * 12.92;
+    } else {
+        return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+    }
+}
 
 // Vertex attributes for node instances
 struct NodeInstance {
@@ -29,8 +39,8 @@ struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) world_position: vec2<f32>,
     @location(1) color: vec4<f32>,
-    @location(2) node_type: u32,
-    @location(3) state: u32,
+    @location(2) @interpolate(flat) node_type: u32,
+    @location(3) @interpolate(flat) state: u32,
     @location(4) border_width: f32,
     @location(5) size: vec2<f32>,
     @location(6) node_center: vec2<f32>,
@@ -134,6 +144,13 @@ fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
                 }
             }
         }
+    }
+
+    // 根据标志，将线性颜色转换为 sRGB 颜色
+    if uniforms.needs_srgb_output_conversion == 1u {
+        color.r = linear_to_srgb(color.r);
+        color.g = linear_to_srgb(color.g);
+        color.b = linear_to_srgb(color.b);
     }
 
     return color;

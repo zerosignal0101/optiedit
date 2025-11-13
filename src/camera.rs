@@ -4,15 +4,6 @@ use glam::{Mat4, Vec2, Vec3, Vec4}; // 引入 glam 库的向量和矩阵类型
 use glam::Vec4Swizzles;
 use bytemuck::{Pod, Zeroable};
 
-// 将发送到 GPU 的相机 Uniform 数据结构
-#[repr(C)]
-#[derive(Debug, Copy, Clone, Pod, Zeroable)]
-pub struct CameraUniform {
-    pub view_proj: [[f32; 4]; 4], // 视图投影矩阵
-    pub needs_srgb_output_conversion: u32, // 0 for false, 1 for true
-    pub _padding: [u32; 3], // 填充到 16 字节边界，使 CameraUniform 总大小为 80 字节
-}
-
 #[derive(Debug)]
 pub struct Camera {
     pub position: Vec2, // 相机在世界坐标中的中心点

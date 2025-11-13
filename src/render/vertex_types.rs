@@ -269,4 +269,3 @@ pub const CONNECTION_VERTEX_BUFFER_LAYOUT: wgpu::VertexBufferLayout<'_> = wgpu::
 // Constants for rendering
 pub const MAX_NODES: usize = 2000;
 pub const MAX_CONNECTIONS: usize = 5000;
-pub const GRID_SIZE: f32 = 10000.0; // Large enough for extensive networks

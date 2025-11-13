@@ -28,7 +28,7 @@ impl NodeVertex {
         border_width: f32,
         z_index: u32,
     ) -> Self {
-        let color: [f32; 4] = bevy_color::Srgba::from(color).to_f32_array();
+        let color: [f32; 4] = bevy_color::LinearRgba::from(color).to_f32_array();
         Self {
             position: [x, y],
             size: [width, height],
@@ -95,12 +95,11 @@ impl NodeVertex {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct ConnectionVertex {
-    pub start_pos: [f32; 2],   // Start position (x, y)
-    pub end_pos: [f32; 2],     // End position (x, y)
-    pub color: [f32; 4],       // RGBA color
-    pub width: f32,            // Line width in pixels
-    pub state: u32,            // Connection state (normal, selected)
-    pub connection_type: u32,  // Connection type (fiber, etc.)
+    pub start_pos: [f32; 2],   // Start position (x, y) - offset 0, 8 bytes
+    pub end_pos: [f32; 2],     // End position (x, y) - offset 8, 8 bytes
+    pub color: [f32; 4],       // RGBA color - offset 16, 16 bytes
+    pub width: f32,            // Line width in pixels - offset 32, 4 bytes
+    pub state: u32,            // Connection state (normal, selected) - offset 36, 4 bytes
 }
 
 impl ConnectionVertex {
@@ -112,16 +111,14 @@ impl ConnectionVertex {
         color: Color,
         width: f32,
         state: u32,
-        connection_type: u32,
     ) -> Self {
-        let color: [f32; 4] = bevy_color::Srgba::from(color).to_f32_array();
+        let color: [f32; 4] = bevy_color::LinearRgba::from(color).to_f32_array();
         Self {
             start_pos: [start_x, start_y],
             end_pos: [end_x, end_y],
             color,
             width,
             state,
-            connection_type,
         }
     }
 
@@ -160,12 +157,6 @@ impl ConnectionVertex {
                     shader_location: 5,
                     format: wgpu::VertexFormat::Uint32,
                 },
-                // Connection type
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<[f32; 4]>() + std::mem::size_of::<f32>() + std::mem::size_of::<u32>()) as wgpu::BufferAddress,
-                    shader_location: 6,
-                    format: wgpu::VertexFormat::Uint32,
-                },
             ],
         }
     }
@@ -181,7 +172,7 @@ pub struct GridVertex {
 
 impl GridVertex {
     pub fn new(x: f32, y: f32, color: Color, grid_type: u32) -> Self {
-        let color: [f32; 4] = bevy_color::Srgba::from(color).to_f32_array();
+        let color: [f32; 4] = bevy_color::LinearRgba::from(color).to_f32_array();
         Self {
             position: [x, y],
             color,

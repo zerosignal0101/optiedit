@@ -109,13 +109,6 @@ impl TopologyRenderer {
             node_positions.insert(&element.element_id, (element.metadata.location.x, element.metadata.location.y));
         }
 
-        println!("Loading {} JSON connections", topology.connections.len());
-
-        // Search for connections with actual distance across the entire dataset
-        let mut distance_connections = Vec::new();
-        let mut zero_distance_count = 0;
-        let mut total_distance = 0.0;
-
         for (actual_index, connection) in topology.connections.iter().enumerate() {
             let (start_x, start_y) = node_positions.get(&connection.from_node)
                 .copied()
@@ -124,27 +117,7 @@ impl TopologyRenderer {
                 .copied()
                 .unwrap_or((0.0, 0.0));
 
-            // Calculate distance
-            let distance = ((end_x - start_x).powi(2) + (end_y - start_y).powi(2)).sqrt();
-
-            if distance > 1.0 {
-                distance_connections.push((actual_index, connection, distance, start_x, start_y, end_x, end_y));
-                total_distance += distance;
-            } else {
-                zero_distance_count += 1;
-            }
-        }
-
-        println!("Found {} connections with distance > 1.0, {} zero-distance connections",
-                distance_connections.len(), zero_distance_count);
-
-        if distance_connections.is_empty() {
-            println!("WARNING: No connections with distance > 1.0 found in the entire dataset!");
-            return;
-        }
-
-        for &(actual_index, connection, distance, start_x, start_y, end_x, end_y) in distance_connections.iter() {
-
+        
             self.connections.push(ConnectionVertex::new(
                 start_x,
                 start_y,
@@ -153,7 +126,6 @@ impl TopologyRenderer {
                 self.theme.connection_normal,
                 8.0,  // Line width
                 0,    // Normal state
-                1u32,  // Connection type
             ));
         }
     }
@@ -170,6 +142,31 @@ impl TopologyRenderer {
 
     pub fn update_time(&mut self, time: f32) {
         self.uniforms.update_time(time);
+    }
+
+    pub fn create_test_connections(&mut self, device: &Device) {
+        // Create a few test connections in different positions
+        let test_connections = [
+            (-100.0, -100.0, 100.0, 100.0),   // Diagonal from bottom-left to top-right
+            (-100.0, 100.0, 100.0, -100.0),  // Diagonal from top-left to bottom-right
+            (0.0, -150.0, 0.0, 150.0),       // Vertical line
+            (-150.0, 0.0, 150.0, 0.0),       // Horizontal line
+        ];
+
+        for (start_x, start_y, end_x, end_y) in test_connections.iter() {
+            self.connections.push(ConnectionVertex::new(
+                *start_x,
+                *start_y,
+                *end_x,
+                *end_y,
+                self.theme.connection_normal,
+                8.0,  // Line width
+                0,    // Normal state
+            ));
+        }
+
+        // Create storage bind groups after adding test connections
+        self.create_storage_bind_groups(device);
     }
 
     pub fn render<'a>(&'a self, render_pass: &mut RenderPass<'a>) {
@@ -325,8 +322,8 @@ impl TopologyRenderer {
             if let Some(topology) = &self.topology_data {
                 if let Some(element) = topology.elements.get(node_index) {
                     let node_type = ColorTheme::node_type_from_string(&element.node_type);
-                    let color: [f32; 4] = bevy_color::Srgba::from(self.theme.get_node_color(node_type, state)).to_f32_array();
-          node.color = color;
+                    let color: [f32; 4] = bevy_color::LinearRgba::from(self.theme.get_node_color(node_type, state)).to_f32_array();
+                    node.color = color;
                     node.state = state as u32;
                 }
             }

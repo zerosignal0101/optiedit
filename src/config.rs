@@ -2,7 +2,7 @@
 // This module contains centralized configuration parameters for various subsystems
 
 use std::sync::OnceLock;
-use bevy_color::{Color, Hsla, Srgba};
+use bevy_color::{Color, Hsla, LinearRgba};
 
 /// Application theme variants
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,9 +279,9 @@ impl ColorTheme {
 
 // Utility functions for color manipulation
 pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let a: Srgba = a.into();
-    let b: Srgba = b.into();
-    let result = Srgba::new(
+    let a: LinearRgba = a.into();
+    let b: LinearRgba = b.into();
+    let result = LinearRgba::new(
         a.red + (b.red - a.red) * t,
         a.green + (b.green - a.green) * t,
         a.blue + (b.blue - a.blue) * t,

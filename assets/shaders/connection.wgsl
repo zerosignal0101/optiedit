@@ -9,12 +9,12 @@ struct Uniforms {
 
 // Vertex attributes for connection instances
 struct ConnectionInstance {
-    start_pos: vec2<f32>,
-    end_pos: vec2<f32>,
-    color: vec4<f32>,
-    width: f32,
-    state: u32,
-    connection_type: u32,
+    start_pos: vec2<f32>,           // 8 bytes, offset 0
+    end_pos: vec2<f32>,             // 8 bytes, offset 8
+    color: vec4<f32>,               // 16 bytes, offset 16
+    width: f32,                     // 4 bytes, offset 32
+    state: u32,                     // 4 bytes, offset 36
+    connection_type: u32,           // 4 bytes, offset 40
 };
 
 @group(1) @binding(0) var<storage, read> connection_instances: array<ConnectionInstance>;
@@ -41,7 +41,10 @@ fn vs_connection(
     @builtin(instance_index) instance_idx: u32
 ) -> VertexOutput {
     let instance = connection_instances[instance_idx];
+    return process_connection(quad_vertex, instance);
+}
 
+fn process_connection(quad_vertex: VertexInput, instance: ConnectionInstance) -> VertexOutput {
     // Calculate line direction and length
     let line_vec = instance.end_pos - instance.start_pos;
     let line_len = length(line_vec);
@@ -99,24 +102,6 @@ fn vs_connection(
 @fragment
 fn fs_connection(input: VertexOutput) -> @location(0) vec4<f32> {
     var color = input.color;
-
-    // Simple fragment shader since wide lines are now handled by quad geometry
-    // in the vertex shader. No complex distance calculations needed here.
-
-    // Add simple time-based animation like other shaders
-    if (input.connection_type == 1u) {
-        // Animate physical connections (Fiber-Edfa type)
-        let anim = sin(uniforms.time * 2.0 + length(input.world_position) * 0.01) * 0.1 + 1.0;
-        color.r *= anim;
-        color.g *= anim;
-        color.b *= anim;
-    } else if (input.connection_type == 2u) {
-        // Different animation for logical connections
-        let pulse = sin(uniforms.time * 3.0) * 0.05 + 1.0;
-        color.r *= pulse;
-        color.g *= pulse * 0.8; // Slightly different color
-        color.b *= pulse;
-    }
 
     // State-based effects
     if (input.state == 1u) {

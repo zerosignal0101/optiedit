@@ -1,5 +1,5 @@
 use std::time::Duration;
-use std::{collections::HashMap, sync::Arc, sync::Mutex};
+use std::sync::Arc;
 use log::debug;
 use winit::{
     event::*,
@@ -7,14 +7,12 @@ use winit::{
 };
 use instant::Instant;
 use glam::Vec2;
-use bevy_color::{ColorToComponents, LinearRgba, Oklcha, Srgba};
 use wgpu::util::DeviceExt;
 
 
 use crate::camera::{Camera, CameraUniform};
 use crate::scene::renderer::TopologyRenderer;
 use crate::scene::network::{FullTopologyData};
-use crate::scene::element::{ElementData, Metadata, Location};
 use crate::config::init_config;
 
 
@@ -202,6 +200,10 @@ impl State {
 
         // Create topology renderer
         let mut topology_renderer = TopologyRenderer::new(&device, &queue, &config);
+
+        // Create test connections for debugging
+        debug!("Creating test connections...");
+        topology_renderer.create_test_connections(&device);
 
         // Start with empty topology
         debug!("Starting topology renderer...");

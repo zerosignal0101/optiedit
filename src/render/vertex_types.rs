@@ -100,6 +100,7 @@ pub struct ConnectionVertex {
     pub color: [f32; 4],       // RGBA color - offset 16, 16 bytes
     pub width: f32,            // Line width in pixels - offset 32, 4 bytes
     pub state: u32,            // Connection state (normal, selected) - offset 36, 4 bytes
+    pub _padding: [u32; 2],    // Padding to ensure 16-byte alignment - offset 40, 8 bytes
 }
 
 impl ConnectionVertex {
@@ -119,12 +120,18 @@ impl ConnectionVertex {
             color,
             width,
             state,
+            _padding: [0, 0], // Initialize padding to zero
         }
     }
 
     pub fn desc<'a>() -> wgpu::VertexBufferLayout<'a> {
+        const START_POS_SIZE: usize = std::mem::size_of::<[f32; 2]>();
+        const COLOR_SIZE: usize = std::mem::size_of::<[f32; 4]>();
+        const SCALAR_SIZE: usize = std::mem::size_of::<f32>();
+        const ARRAY_STRIDE: wgpu::BufferAddress = std::mem::size_of::<ConnectionVertex>() as wgpu::BufferAddress;
+
         wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<ConnectionVertex>() as wgpu::BufferAddress,
+            array_stride: ARRAY_STRIDE,
             step_mode: wgpu::VertexStepMode::Instance, // Instance data
             attributes: &[
                 // Start position - start from location 1 to avoid conflict with line vertices
@@ -135,28 +142,29 @@ impl ConnectionVertex {
                 },
                 // End position
                 wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
+                    offset: START_POS_SIZE as wgpu::BufferAddress,
                     shader_location: 2,
                     format: wgpu::VertexFormat::Float32x2,
                 },
                 // Color
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2) as wgpu::BufferAddress,
+                    offset: (START_POS_SIZE * 2) as wgpu::BufferAddress,
                     shader_location: 3,
                     format: wgpu::VertexFormat::Float32x4,
                 },
                 // Width
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (START_POS_SIZE * 2 + COLOR_SIZE) as wgpu::BufferAddress,
                     shader_location: 4,
                     format: wgpu::VertexFormat::Float32,
                 },
                 // State
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<[f32; 4]>() + std::mem::size_of::<f32>()) as wgpu::BufferAddress,
+                    offset: (START_POS_SIZE * 2 + COLOR_SIZE + SCALAR_SIZE) as wgpu::BufferAddress,
                     shader_location: 5,
                     format: wgpu::VertexFormat::Uint32,
                 },
+                // Note: _padding field is not exposed to shaders (common practice for alignment)
             ],
         }
     }

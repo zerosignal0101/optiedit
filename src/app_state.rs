@@ -1,5 +1,6 @@
 use std::time::Duration;
 use std::{collections::HashMap, sync::Arc, sync::Mutex};
+use log::debug;
 use winit::{
     event::*,
     window::Window,
@@ -11,6 +12,9 @@ use wgpu::util::DeviceExt;
 
 
 use crate::camera::{Camera, CameraUniform};
+use crate::scene::renderer::TopologyRenderer;
+use crate::scene::network::{FullTopologyData};
+use crate::scene::element::{ElementData, Metadata, Location};
 
 
 pub struct State {
@@ -36,6 +40,9 @@ pub struct State {
 
     // Depth texture
     pub depth_texture: crate::texture::Texture,
+
+    // Topology renderer
+    pub topology_renderer: TopologyRenderer,
 
     pub mouse_current_pos_screen: Vec2,
     pub is_mouse_left_pressed: bool,
@@ -139,13 +146,10 @@ impl State {
         let mut glyphon_atlas = glyphon::TextAtlas::with_color_mode(&device, &queue, &glyphon_cache, texture_format, color_mode);
         let glyphon_renderer = glyphon::TextRenderer::new(&mut glyphon_atlas, &device, wgpu::MultisampleState::default(), None);
 
-        // Create text buffers
-        let buffer_num = 4000 as usize;
-        let mut glyphon_buffers = Vec::with_capacity(buffer_num);
-        for _i in 0..buffer_num {
-            let text_buffer = glyphon::Buffer::new(&mut glyphon_font_system, glyphon::Metrics::relative(10.0, 16.0));
-            glyphon_buffers.push(text_buffer);
-        }
+        // Minimal text buffers
+        let glyphon_buffers = vec![
+            glyphon::Buffer::new(&mut glyphon_font_system, glyphon::Metrics::relative(10.0, 16.0))
+        ];
 
         #[allow(unused_mut)]
         let mut camera = Camera::new(size.width, size.height);
@@ -192,12 +196,19 @@ impl State {
 
         let depth_texture = crate::texture::Texture::create_depth_texture(&device, &config, "depth_texture");
 
+        // Create topology renderer
+        let mut topology_renderer = TopologyRenderer::new(&device, &queue, &config);
+
+        // Start with empty topology
+        debug!("Starting topology renderer...");
+
         Ok( Self {
             surface, device, queue, config, is_surface_configured: false,
             glyphon_font_system, glyphon_swash_cache, glyphon_viewport,
             glyphon_atlas, glyphon_renderer, glyphon_buffers,
             camera, camera_buffer, camera_bind_group, camera_uniform, camera_needs_update: true,
             depth_texture,
+            topology_renderer,
             mouse_current_pos_screen: Vec2::ZERO, is_mouse_left_pressed: false,
             last_frame_instant: Instant::now(), frame_count_in_second: 0, current_fps: 0,
         })
@@ -223,9 +234,24 @@ impl State {
 
             self.camera.update_aspect_ratio(width, height);
             self.camera_needs_update = true;
+
+            // Update topology renderer
+            self.topology_renderer.update_screen_size(width as f32, height as f32);
             self.is_surface_configured = true;
             // No request_redraw here, it's App's responsibility
         }
+    }
+
+    pub fn load_topology_data(&mut self, topology_json: &str) -> anyhow::Result<()> {
+        let topology: FullTopologyData = serde_json::from_str(topology_json)?;
+        self.topology_renderer.load_topology(topology, &self.device);
+        Ok(())
+    }
+
+    pub fn load_sample_topology(&mut self) -> anyhow::Result<()> {
+        // Load the sample pan_europe_network.json
+        let sample_json = include_str!("../assets/data/pan_europe_network.json");
+        self.load_topology_data(sample_json)
     }
 
     pub fn update(&mut self, dt: Duration) -> bool {

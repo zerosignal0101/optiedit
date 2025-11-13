@@ -7,7 +7,6 @@ use itertools::Itertools;
 use wgpu::util::DeviceExt;
 
 use crate::app_state::State;
-use crate::models::{};
 
 // Import the helper function from lib.rs
 #[cfg(target_arch = "wasm32")]

@@ -1,0 +1,138 @@
+struct Uniforms {
+    projection_matrix: mat4x4<f32>,
+    view_matrix: mat4x4<f32>,
+    screen_size: vec2<f32>,
+    time: f32,
+};
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+
+// Vertex attributes for node instances
+struct NodeInstance {
+    position: vec2<f32>,
+    size: vec2<f32>,
+    color: vec4<f32>,
+    node_type: u32,
+    state: u32,
+    border_width: f32,
+    z_index: u32,
+};
+
+@group(1) @binding(0) var<storage, read> node_instances: array<NodeInstance>;
+
+// Base mesh vertex
+struct VertexInput {
+    @location(0) mesh_pos: vec2<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) world_position: vec2<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) node_type: u32,
+    @location(3) state: u32,
+    @location(4) border_width: f32,
+    @location(5) size: vec2<f32>,
+};
+
+@vertex
+fn vs_node(
+    mesh_vertex: VertexInput,
+    @builtin(instance_index) instance_idx: u32
+) -> VertexOutput {
+    let instance = node_instances[instance_idx];
+
+    // Transform mesh vertex to world position
+    let world_pos = mesh_vertex.mesh_pos * instance.size + instance.position;
+
+    // Apply view-projection transform
+    let view_pos = uniforms.view_matrix * vec4<f32>(world_pos, 0.0, 1.0);
+    let clip_pos = uniforms.projection_matrix * view_pos;
+
+    var output: VertexOutput;
+    output.clip_position = clip_pos;
+    output.world_position = world_pos;
+    output.color = instance.color;
+    output.node_type = instance.node_type;
+    output.state = instance.state;
+    output.border_width = instance.border_width;
+    output.size = instance.size;
+
+    return output;
+}
+
+@fragment
+fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
+    // Calculate distance from center for circular nodes
+    let center_dist = length(input.world_position - uniforms.view_matrix[3].xy);
+
+    // Node type handling
+    var is_circle = false;
+    if (input.node_type == 0u || input.node_type == 1u || input.node_type == 5u) {
+        // Transceiver, Roadm, Fused are circles
+        is_circle = true;
+    }
+
+    var color = input.color;
+
+    if (is_circle) {
+        // Circular shape
+        let radius = input.size.x * 0.5;
+        let dist_from_center = length(input.world_position - (uniforms.view_matrix[3].xy));
+
+        if (dist_from_center > radius) {
+            discard;
+        }
+
+        // Add border for circles
+        if (input.border_width > 0.0 && dist_from_center > radius - input.border_width) {
+            // Darken border
+            color = color * 0.8;
+        }
+    } else {
+        // Rectangular shape (Edfa, Fiber)
+        let half_size = input.size * 0.5;
+        let rect_pos = abs(input.world_position - (uniforms.view_matrix[3].xy));
+
+        if (rect_pos.x > half_size.x || rect_pos.y > half_size.y) {
+            discard;
+        }
+
+        // Add border for rectangles
+        if (input.border_width > 0.0 && (
+            rect_pos.x > half_size.x - input.border_width ||
+            rect_pos.y > half_size.y - input.border_width
+        )) {
+            // Darken border
+            color = color * 0.8;
+        }
+    }
+
+    // Hover effect - slight brightness increase
+    if (input.state == 1u) {
+        color = color * 1.2;
+    }
+
+    // Selected effect - dashed outline (simplified)
+    if (input.state == 2u) {
+        let time = uniforms.time;
+        let dash_phase = fract(time * 2.0);
+
+        if (is_circle) {
+            let radius = input.size.x * 0.5;
+            let dist_from_center = length(input.world_position - (uniforms.view_matrix[3].xy));
+
+            if (dist_from_center > radius - 3.0 && dist_from_center < radius) {
+                // Create dashed effect
+                let angle = atan2(input.world_position.y - uniforms.view_matrix[3].y,
+                                input.world_position.x - uniforms.view_matrix[3].x);
+                let dash = fract(angle / 3.14159 * 4.0 + dash_phase);
+                if (dash > 0.5) {
+                    color = vec4<f32>(1.0, 1.0, 1.0, 1.0);
+                }
+            }
+        }
+    }
+
+    return color;
+}

@@ -114,8 +114,10 @@ impl Camera {
                 let world_delta_x = screen_delta.x * world_units_per_pixel_x;
                 let world_delta_y = screen_delta.y * world_units_per_pixel_y;
 
-                // 更新相机位置。鼠标向右移动 (screen_delta.x > 0)，相机（视图）向左移动 (position.x 减小)
-                // 鼠标向下移动 (screen_delta.y > 0)，相机（视图）向上移动 (position.y 增大，因为世界 Y 轴向上)
+                // 更新相机位置。
+                // 鼠标向右移动，相机应该向左移动（减去world_delta_x）
+                // 鼠标向下移动，相机也应该向下移动（加上world_delta_y）
+                // 因为：屏幕Y向下为正，世界Y向上为正，所以向下移动屏幕需要增加world Y坐标
                 self.position.x -= world_delta_x;
                 self.position.y += world_delta_y;
             }
@@ -141,8 +143,8 @@ impl Camera {
         self.position = world_focus + offset / (self.zoom / old_zoom);
     }
 
-    /// 构建视图投影矩阵
-    pub fn build_view_projection_matrix(&self) -> Mat4 {
+    /// 构建投影矩阵
+    pub fn build_projection_matrix(&self) -> Mat4 {
         // 正交投影矩阵: 定义世界空间中可见的区域。
         // `zoom` 参数直接影响这个可见区域的大小。Zoom 越大，可见世界区域越小，即视觉效果上 "放大"。
         let half_world_width = self.aspect_ratio / self.zoom;
@@ -150,21 +152,28 @@ impl Camera {
 
         // Mat4::orthographic_rh(left, right, bottom, top, near, far)
         // 这个投影将指定的方形世界体积映射到 NDC (x,y,z 均为 [-1,1])。
-        let proj_matrix = Mat4::orthographic_rh(
+        Mat4::orthographic_rh(
             -half_world_width,  // left
             half_world_width,   // right
             -half_world_height, // bottom
             half_world_height,  // top
             -100.0,             // near (对于 2D 而言是任意的，但提供了绘制顺序的深度)
             100.0,              // far
-        );
+        )
+    }
 
+    /// 构建视图矩阵
+    pub fn build_view_matrix(&self) -> Mat4 {
         // 视图矩阵: 转换世界坐标系到相机坐标系。
         // 对于仅平移的 2D 相机，这是一个平移矩阵。
         // 它会移动世界数据，使得相机的 `position` 成为相机视图的原点。
-        let view_matrix = Mat4::from_translation(Vec3::new(-self.position.x, -self.position.y, 0.0));
+        Mat4::from_translation(Vec3::new(-self.position.x, -self.position.y, 0.0))
+    }
 
-        // 组合视图投影矩阵
+    /// 构建视图投影矩阵（组合版本，用于屏幕坐标转换）
+    pub fn build_view_projection_matrix(&self) -> Mat4 {
+        let proj_matrix = self.build_projection_matrix();
+        let view_matrix = self.build_view_matrix();
         proj_matrix * view_matrix
     }
 

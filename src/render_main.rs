@@ -67,7 +67,7 @@ impl State {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::WHITE),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -84,8 +84,18 @@ impl State {
                 occlusion_query_set: None,
             });
 
-            // Actural topology draw
+            // --- Prepare Topology Renderer ---
+            // Update topology renderer with separated camera matrices and time
+            let projection_matrix = self.camera.build_projection_matrix();
+            let view_matrix = self.camera.build_view_matrix();
+            self.topology_renderer.update_camera(projection_matrix, view_matrix);
+            self.topology_renderer.update_time(now.elapsed().as_secs_f32());
 
+            // Update buffers
+            self.topology_renderer.update_buffers(&self.queue);
+
+            // Render topology
+            self.topology_renderer.render(&mut render_pass);
 
             // --- Draw Glyphon Text ---
             self.glyphon_renderer.render(&self.glyphon_atlas, &self.glyphon_viewport, &mut render_pass).unwrap();

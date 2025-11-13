@@ -1,5 +1,6 @@
 use std::{collections::HashMap, str::FromStr, sync::{Arc, Mutex}};
 use std::sync::atomic::{AtomicBool, Ordering};
+use log::{info, error};
 use winit::{
     application::ApplicationHandler,
     event::*,
@@ -27,13 +28,14 @@ use js_sys::Function; // 用于接受 JS 函数并存储它们
 use std::cell::RefCell;
 
 
-mod models;
 mod texture;
 mod camera;
 mod commands;
 mod app_state;
+mod render_main;
 mod render;
 mod scene;
+mod utils;
 
 use commands::UserCommand;
 use app_state::State;
@@ -343,7 +345,28 @@ impl ApplicationHandler<UserCommand> for App {
                     },
                 ..
             } => {
-
+                if key_state == ElementState::Pressed && !repeat {
+                    match code {
+                        KeyCode::KeyT => {
+                            // Load topology on 'T' key press
+                            info!("Loading topology from JSON...");
+                            if let Err(e) = state.load_sample_topology() {
+                                error!("Failed to load topology: {}", e);
+                            } else {
+                                info!("Topology loaded successfully!");
+                                needs_redraw = true;
+                            }
+                        },
+                        KeyCode::KeyR => {
+                            // Reset to minimal topology on 'R' key press
+                            info!("Resetting to minimal topology...");
+                            state.topology_renderer.create_test_nodes(&state.device);
+                            info!("Minimal topology created!");
+                            needs_redraw = true;
+                        },
+                        _ => {}
+                    }
+                }
             },
             _ => {}
         }

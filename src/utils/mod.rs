@@ -1,1 +1,1 @@
-pub mod colors;
+// pub mod colors; // Moved to config.rs for unified configuration management

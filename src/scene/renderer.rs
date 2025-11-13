@@ -5,9 +5,9 @@ use log::{debug, warn};
 use crate::render::pipelines::{TopologyRenderPipelines, Uniforms};
 use crate::render::vertex_types::{NodeVertex, ConnectionVertex};
 use crate::render::text_system::TopologyTextSystem;
-use crate::utils::colors::{ColorTheme, NodeType, NodeState, Theme};
+use crate::config::{ColorTheme, NodeType, NodeState, get_grid_config, get_color_theme};
 use crate::scene::network::FullTopologyData;
-use bevy_color::{Color, ColorToComponents, Srgba};
+use bevy_color::ColorToComponents;
 use wgpu::*;
 
 pub struct TopologyRenderer {
@@ -30,8 +30,8 @@ impl TopologyRenderer {
         // Create pipelines
         let pipelines = TopologyRenderPipelines::new(device, config, &shaders);
 
-        // Create theme (default to dark)
-        let theme = ColorTheme::new(Theme::Dark);
+        // Create theme from global configuration
+        let theme = get_color_theme();
 
         // Create uniforms
         let mut uniforms = Uniforms::new();
@@ -56,57 +56,9 @@ impl TopologyRenderer {
     pub fn load_topology(&mut self, topology: FullTopologyData, device: &Device) {
         self.topology_data = Some(topology.clone());
         self.update_vertices(&topology);
-        // TODO: Fix text system causing stack overflow
-        // self.text_system.update_topology_labels(&topology, &self.theme);
+        self.text_system.update_topology_labels(&topology, &self.theme);
 
         // Create storage bind groups after loading topology
-        self.create_storage_bind_groups(device);
-    }
-
-    pub fn create_test_nodes(&mut self, device: &Device) {
-        use crate::render::vertex_types::NodeVertex;
-        use bevy_color::Color;
-
-        self.nodes.clear();
-
-        // Node 1: Red circle at (0, 0)
-        let node1 = NodeVertex {
-            position: [0.0, 0.0],
-            size: [30.0, 30.0],
-            color: [1.0, 0.0, 0.0, 1.0], // Red
-            node_type: 0,
-            state: 0,
-            border_width: 0.0,
-            z_index: 1,
-        };
-
-        // Node 2: Blue circle at (100, 50)
-        let node2 = NodeVertex {
-            position: [100.0, 50.0],
-            size: [40.0, 40.0],
-            color: [0.0, 0.0, 1.0, 1.0], // Blue
-            node_type: 1,
-            state: 0,
-            border_width: 0.0,
-            z_index: 1,
-        };
-
-        // Node 3: Green rectangle at (-50, 100)
-        let node3 = NodeVertex {
-            position: [-50.0, 100.0],
-            size: [50.0, 30.0],
-            color: [0.0, 1.0, 0.0, 1.0], // Green
-            node_type: 2,
-            state: 0,
-            border_width: 0.0,
-            z_index: 1,
-        };
-
-        self.nodes.push(node1);
-        self.nodes.push(node2);
-        self.nodes.push(node3);
-
-        // Create storage bind groups for rendering
         self.create_storage_bind_groups(device);
     }
 
@@ -257,11 +209,10 @@ impl TopologyRenderer {
         render_pass.set_vertex_buffer(0, self.pipelines.grid_vertex_buffer.slice(..));
         render_pass.set_index_buffer(self.pipelines.grid_index_buffer.slice(..), IndexFormat::Uint16);
 
-              let grid_step = 50.0;
-        let grid_range = 2000.0;
-        let num_lines_per_direction = (2.0 * grid_range / grid_step) as u32 + 1;
-        let total_lines = num_lines_per_direction * 2; // Vertical + horizontal
-        let num_indices = total_lines * 2; // Each line has 2 vertices
+        let grid_config = get_grid_config();
+        let num_lines_per_direction = grid_config.lines_per_direction();
+        let total_lines = grid_config.total_lines();
+        let num_indices = grid_config.total_indices();
         render_pass.draw_indexed(0..num_indices, 0, 0..1);
     }
 
@@ -358,19 +309,4 @@ impl TopologyRenderer {
     }
 }
 
-// Helper conversion
-impl TryFrom<u32> for NodeType {
-    type Error = ();
-
-    fn try_from(value: u32) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(NodeType::Transceiver),
-            1 => Ok(NodeType::Roadm),
-            2 => Ok(NodeType::Edfa),
-            3 => Ok(NodeType::Fiber),
-            4 => Ok(NodeType::RamanFiber),
-            5 => Ok(NodeType::Fused),
-            _ => Err(()),
-        }
-    }
-}
+// TryFrom implementation is now in config.rs

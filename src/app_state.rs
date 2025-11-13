@@ -15,6 +15,7 @@ use crate::camera::{Camera, CameraUniform};
 use crate::scene::renderer::TopologyRenderer;
 use crate::scene::network::{FullTopologyData};
 use crate::scene::element::{ElementData, Metadata, Location};
+use crate::config::init_config;
 
 
 pub struct State {
@@ -55,6 +56,9 @@ pub struct State {
 impl State {
     // Now takes Arc<Window> for setup, doesn't store it.
     pub async fn new(window_arc: Arc<Window>) -> anyhow::Result<State> {
+        // Initialize global configuration
+        init_config(crate::config::AppConfig::default());
+
         let size = window_arc.inner_size();
 
         let gpu = wgpu::Instance::new(&wgpu::InstanceDescriptor {

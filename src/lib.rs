@@ -36,6 +36,7 @@ mod render_main;
 mod render;
 mod scene;
 mod utils;
+mod config;
 
 use commands::UserCommand;
 use app_state::State;
@@ -356,13 +357,6 @@ impl ApplicationHandler<UserCommand> for App {
                                 info!("Topology loaded successfully!");
                                 needs_redraw = true;
                             }
-                        },
-                        KeyCode::KeyR => {
-                            // Reset to minimal topology on 'R' key press
-                            info!("Resetting to minimal topology...");
-                            state.topology_renderer.create_test_nodes(&state.device);
-                            info!("Minimal topology created!");
-                            needs_redraw = true;
                         },
                         _ => {}
                     }

@@ -2,7 +2,7 @@
 // This module provides a simple text rendering interface
 
 use wgpu::*;
-use crate::utils::colors::ColorTheme;
+use crate::config::ColorTheme;
 use crate::scene::network::FullTopologyData;
 
 pub struct TopologyTextSystem {

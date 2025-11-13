@@ -3,6 +3,7 @@
 
 use crate::render::vertex_types::*;
 use crate::render::shaders::ShaderLibrary;
+use crate::config::{get_grid_config, get_color_theme};
 use wgpu::*;
 
 #[repr(C)]
@@ -415,32 +416,23 @@ impl TopologyRenderPipelines {
 
     fn generate_grid_vertices() -> Vec<GridVertex> {
         let mut vertices = Vec::new();
-        let grid_step = 50.0;
-        let large_grid_step = 200.0;
-        let grid_range = 2000.0; // Much more reasonable grid size
+        let grid_config = get_grid_config();
+        let color_theme = get_color_theme();
 
         // Generate vertical lines
-        for x in (-grid_range as i32..=grid_range as i32).step_by(grid_step as usize) {
-            let grid_type = if x % large_grid_step as i32 == 0 { 1 } else { 0 };
-            let color = if grid_type == 1 {
-                bevy_color::Color::srgb(0.4, 0.4, 0.4) // Large grid lines - darker gray
-            } else {
-                bevy_color::Color::srgb(0.7, 0.7, 0.7) // Small grid lines - lighter gray
-            };
-            vertices.push(GridVertex::new(x as f32, -grid_range, color, grid_type));
-            vertices.push(GridVertex::new(x as f32, grid_range, color, grid_type));
+        for x in (-grid_config.range as i32..=grid_config.range as i32).step_by(grid_config.small_step as usize) {
+            let grid_type = if x % grid_config.large_step as i32 == 0 { 1 } else { 0 };
+            let color = color_theme.get_grid_color(grid_type);
+            vertices.push(GridVertex::new(x as f32, -grid_config.range, color, grid_type));
+            vertices.push(GridVertex::new(x as f32, grid_config.range, color, grid_type));
         }
 
         // Generate horizontal lines
-        for y in (-grid_range as i32..=grid_range as i32).step_by(grid_step as usize) {
-            let grid_type = if y % large_grid_step as i32 == 0 { 1 } else { 0 };
-            let color = if grid_type == 1 {
-                bevy_color::Color::srgb(0.4, 0.4, 0.4) // Large grid lines - darker gray
-            } else {
-                bevy_color::Color::srgb(0.7, 0.7, 0.7) // Small grid lines - lighter gray
-            };
-            vertices.push(GridVertex::new(-grid_range, y as f32, color, grid_type));
-            vertices.push(GridVertex::new(grid_range, y as f32, color, grid_type));
+        for y in (-grid_config.range as i32..=grid_config.range as i32).step_by(grid_config.small_step as usize) {
+            let grid_type = if y % grid_config.large_step as i32 == 0 { 1 } else { 0 };
+            let color = color_theme.get_grid_color(grid_type);
+            vertices.push(GridVertex::new(-grid_config.range, y as f32, color, grid_type));
+            vertices.push(GridVertex::new(grid_config.range, y as f32, color, grid_type));
         }
 
         vertices
@@ -448,9 +440,8 @@ impl TopologyRenderPipelines {
 
     fn generate_grid_indices() -> Vec<u16> {
         let mut indices = Vec::new();
-        let grid_step = 50.0;
-        let grid_range = 2000.0;
-        let num_lines_per_direction = (2.0 * grid_range / grid_step) as u16 + 1;
+        let grid_config = get_grid_config();
+        let num_lines_per_direction = grid_config.lines_per_direction() as u16;
         let total_lines = num_lines_per_direction * 2; // Vertical + horizontal
 
         for i in 0..total_lines {

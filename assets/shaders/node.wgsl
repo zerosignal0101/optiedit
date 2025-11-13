@@ -33,6 +33,7 @@ struct VertexOutput {
     @location(3) state: u32,
     @location(4) border_width: f32,
     @location(5) size: vec2<f32>,
+    @location(6) node_center: vec2<f32>,
 };
 
 @vertex
@@ -57,14 +58,15 @@ fn vs_node(
     output.state = instance.state;
     output.border_width = instance.border_width;
     output.size = instance.size;
+    output.node_center = instance.position;
 
     return output;
 }
 
 @fragment
 fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
-    // Calculate distance from center for circular nodes
-    let center_dist = length(input.world_position - uniforms.view_matrix[3].xy);
+    // Calculate distance from node center for circular nodes
+    let center_dist = length(input.world_position - input.node_center);
 
     // Node type handling
     var is_circle = false;
@@ -78,7 +80,7 @@ fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
     if (is_circle) {
         // Circular shape
         let radius = input.size.x * 0.5;
-        let dist_from_center = length(input.world_position - (uniforms.view_matrix[3].xy));
+        let dist_from_center = length(input.world_position - input.node_center);
 
         if (dist_from_center > radius) {
             discard;
@@ -92,7 +94,7 @@ fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
     } else {
         // Rectangular shape (Edfa, Fiber)
         let half_size = input.size * 0.5;
-        let rect_pos = abs(input.world_position - (uniforms.view_matrix[3].xy));
+        let rect_pos = abs(input.world_position - input.node_center);
 
         if (rect_pos.x > half_size.x || rect_pos.y > half_size.y) {
             discard;
@@ -120,12 +122,12 @@ fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
 
         if (is_circle) {
             let radius = input.size.x * 0.5;
-            let dist_from_center = length(input.world_position - (uniforms.view_matrix[3].xy));
+            let dist_from_center = length(input.world_position - input.node_center);
 
             if (dist_from_center > radius - 3.0 && dist_from_center < radius) {
                 // Create dashed effect
-                let angle = atan2(input.world_position.y - uniforms.view_matrix[3].y,
-                                input.world_position.x - uniforms.view_matrix[3].x);
+                let angle = atan2(input.world_position.y - input.node_center.y,
+                                input.world_position.x - input.node_center.x);
                 let dash = fract(angle / 3.14159 * 4.0 + dash_phase);
                 if (dash > 0.5) {
                     color = vec4<f32>(1.0, 1.0, 1.0, 1.0);

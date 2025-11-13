@@ -92,43 +92,65 @@ impl TopologyRenderer {
             self.nodes.push(node_vertex);
         }
 
-        // Create connection vertices
-        for _connection in &topology.connections {
+        // Create a map of element_id to position for quick lookup
+        let mut node_positions = std::collections::HashMap::new();
+        println!("Loading {} nodes", topology.elements.len());
+        for element in &topology.elements {
+            node_positions.insert(&element.element_id, (element.metadata.location.x, element.metadata.location.y));
+        }
+
+        // Create connection vertices with actual positions
+        println!("Loading {} connections", topology.connections.len());
+        let mut missing_start_nodes = 0;
+        let mut missing_end_nodes = 0;
+
+        for connection in &topology.connections {
+            let (start_x, start_y) = node_positions.get(&connection.from_node)
+                .copied()
+                .unwrap_or_else(|| {
+                    missing_start_nodes += 1;
+                    println!("Warning: Could not find start node with ID: {}", connection.from_node);
+                    (0.0, 0.0)
+                });
+            let (mut end_x, mut end_y) = node_positions.get(&connection.to_node)
+                .copied()
+                .unwrap_or_else(|| {
+                    missing_end_nodes += 1;
+                    println!("Warning: Could not find end node with ID: {}", connection.to_node);
+                    (0.0, 0.0)
+                });
+
+            
+            // Calculate connection distance to determine rendering strategy
+            let distance = ((end_x - start_x).powi(2) + (end_y - start_y).powi(2)).sqrt();
+
+            // Classify connections based on distance
+            let (connection_type, line_width, connection_color) = if distance < 1.0 {
+                // Zero-distance or very short connections - logical connections
+                (2u32, 2.0, self.theme.connection_selected)  // Type 2, thin, different color
+            } else {
+                // Normal distance connections - physical connections
+                (1u32, 8.0, self.theme.connection_normal)    // Type 1, thick, normal color
+            };
+
             let connection_vertex = ConnectionVertex::new(
-                0.0, 0.0,  // Will be updated based on node positions
-                0.0, 0.0,  // Will be updated based on node positions
-                self.theme.connection_normal,
-                2.0,  // Line width
+                start_x, start_y,
+                end_x, end_y,
+                connection_color,
+                line_width,
                 0,    // Normal state
-                0,    // Connection type
+                connection_type,
             );
 
             self.connections.push(connection_vertex);
         }
 
-        // Update connection positions based on node positions
-        self.update_connection_positions(&topology);
-    }
-
-    fn update_connection_positions(&mut self, topology: &FullTopologyData) {
-        // Create a map of element_id to position for quick lookup
-        let mut node_positions = std::collections::HashMap::new();
-        for element in &topology.elements {
-            node_positions.insert(&element.element_id, (element.metadata.location.x, element.metadata.location.y));
-        }
-
-        // Update connection start and end positions
-        for (i, connection) in topology.connections.iter().enumerate() {
-            if let Some((start_x, start_y)) = node_positions.get(&connection.from_node) {
-                if let Some((end_x, end_y)) = node_positions.get(&connection.to_node) {
-                    if let Some(conn_vertex) = self.connections.get_mut(i) {
-                        conn_vertex.start_pos = [*start_x, *start_y];
-                        conn_vertex.end_pos = [*end_x, *end_y];
-                    }
-                }
-            }
+        if missing_start_nodes > 0 || missing_end_nodes > 0 {
+            println!("Connection loading summary: {} missing start nodes, {} missing end nodes",
+                     missing_start_nodes, missing_end_nodes);
         }
     }
+
 
     pub fn update_camera(&mut self, projection_matrix: glam::Mat4, view_matrix: glam::Mat4) {
         self.uniforms.update_projection(projection_matrix);

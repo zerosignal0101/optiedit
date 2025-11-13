@@ -19,9 +19,9 @@ struct ConnectionInstance {
 
 @group(1) @binding(0) var<storage, read> connection_instances: array<ConnectionInstance>;
 
-// Base line vertex
+// Base quad vertex for wide line rendering
 struct VertexInput {
-    @location(0) line_t: f32, // Parameter along line (0.0 to 1.0)
+    @location(0) quad_coords: vec2<f32>, // (position_along_line, position_perpendicular)
 };
 
 struct VertexOutput {
@@ -37,47 +37,90 @@ struct VertexOutput {
 
 @vertex
 fn vs_connection(
-    line_vertex: VertexInput,
+    quad_vertex: VertexInput,
     @builtin(instance_index) instance_idx: u32
 ) -> VertexOutput {
     let instance = connection_instances[instance_idx];
 
-    // Interpolate position along line
-    let world_pos = mix(instance.start_pos, instance.end_pos, line_vertex.line_t);
+    // Calculate line direction and length
+    let line_vec = instance.end_pos - instance.start_pos;
+    let line_len = length(line_vec);
 
-    // Apply view-projection transform
-    let view_pos = uniforms.view_matrix * vec4<f32>(world_pos, 0.0, 1.0);
-    let clip_pos = uniforms.projection_matrix * view_pos;
+    if (line_len > 0.001) {
+        // Normalize line direction and calculate perpendicular
+        let line_dir = line_vec / line_len;
+        let perp_dir = vec2<f32>(-line_dir.y, line_dir.x); // Perpendicular to line direction
 
-    var output: VertexOutput;
-    output.clip_position = clip_pos;
-    output.world_position = world_pos;
-    output.color = instance.color;
-    output.width = instance.width;
-    output.state = instance.state;
-    output.start_pos = instance.start_pos;
-    output.end_pos = instance.end_pos;
-    output.connection_type = instance.connection_type;
+        // Position along the line (0.0 = start, 1.0 = end)
+        let pos_along_line = quad_vertex.quad_coords.x;
+        let base_pos = mix(instance.start_pos, instance.end_pos, pos_along_line);
 
-    return output;
+        // Perpendicular offset for width (quad_coords.y is -0.5 to 0.5)
+        let perp_offset = perp_dir * instance.width * quad_vertex.quad_coords.y;
+
+        let world_pos = base_pos + perp_offset;
+
+        // Apply view-projection transform
+        let view_pos = uniforms.view_matrix * vec4<f32>(world_pos, 0.0, 1.0);
+        let clip_pos = uniforms.projection_matrix * view_pos;
+
+        var output: VertexOutput;
+        output.clip_position = clip_pos;
+        output.world_position = world_pos;
+        output.color = instance.color;
+        output.width = instance.width;
+        output.state = instance.state;
+        output.start_pos = instance.start_pos;
+        output.end_pos = instance.end_pos;
+        output.connection_type = instance.connection_type;
+
+        return output;
+    } else {
+        // Degenerate case: start and end are the same point
+        // Render as a circle/point
+        let world_pos = instance.start_pos;
+        let view_pos = uniforms.view_matrix * vec4<f32>(world_pos, 0.0, 1.0);
+        let clip_pos = uniforms.projection_matrix * view_pos;
+
+        var output: VertexOutput;
+        output.clip_position = clip_pos;
+        output.world_position = world_pos;
+        output.color = instance.color;
+        output.width = instance.width;
+        output.state = instance.state;
+        output.start_pos = instance.start_pos;
+        output.end_pos = instance.end_pos;
+        output.connection_type = instance.connection_type;
+
+        return output;
+    }
 }
 
 @fragment
 fn fs_connection(input: VertexOutput) -> @location(0) vec4<f32> {
     var color = input.color;
 
-    // State-based effects
-    if (input.state == 1u) {
-        // Selected - make brighter and add slight pulse
-        let pulse = sin(uniforms.time * 3.0) * 0.1 + 1.0;
-        color = color * 1.3 * pulse;
+    // Simple fragment shader since wide lines are now handled by quad geometry
+    // in the vertex shader. No complex distance calculations needed here.
+
+    // Add simple time-based animation like other shaders
+    if (input.connection_type == 1u) {
+        // Animate physical connections (Fiber-Edfa type)
+        let anim = sin(uniforms.time * 2.0 + length(input.world_position) * 0.01) * 0.1 + 1.0;
+        color.r *= anim;
+        color.g *= anim;
+        color.b *= anim;
+    } else if (input.connection_type == 2u) {
+        // Different animation for logical connections
+        let pulse = sin(uniforms.time * 3.0) * 0.05 + 1.0;
+        color.r *= pulse;
+        color.g *= pulse * 0.8; // Slightly different color
+        color.b *= pulse;
     }
 
-    // Fiber connections have special rendering
-    if (input.connection_type == 1u) {
-        // Add subtle animation for fiber connections
-        let anim = sin(uniforms.time * 2.0 + length(input.world_position) * 0.01) * 0.05 + 1.0;
-        color.g = min(color.g * anim, 1.0);
+    // State-based effects
+    if (input.state == 1u) {
+        color = color * 1.3; // Brighten selected connections
     }
 
     return color;

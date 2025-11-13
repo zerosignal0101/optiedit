@@ -231,14 +231,24 @@ pub const NODE_MESH_INDICES: &[u16] = &[
     2, 3, 0,  // second triangle
 ];
 
-// Connection line vertices (a simple line segment)
+// Connection quad vertices for wide line rendering
+// Each vertex represents (position_along_line, position_perpendicular)
+// position_along_line: 0.0 = start, 1.0 = end
+// position_perpendicular: -0.5 = one side, 0.5 = other side
 pub const CONNECTION_VERTICES: &[f32] = &[
-    0.0, 0.0,  // start point
-    1.0, 0.0,  // end point
+    // First quad vertex: start, -0.5 (one side of line at start)
+    0.0, -0.5,
+    // Second quad vertex: start, 0.5 (other side of line at start)
+    0.0,  0.5,
+    // Third quad vertex: end, -0.5 (one side of line at end)
+    1.0, -0.5,
+    // Fourth quad vertex: end, 0.5 (other side of line at end)
+    1.0,  0.5,
 ];
 
 pub const CONNECTION_INDICES: &[u16] = &[
-    0, 1,  // line segment
+    0, 1, 2,  // First triangle
+    2, 1, 3,  // Second triangle
 ];
 
 pub const NODE_MESH_VERTEX_BUFFER_LAYOUT: wgpu::VertexBufferLayout<'_> = wgpu::VertexBufferLayout {

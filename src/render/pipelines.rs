@@ -56,6 +56,7 @@ pub struct TopologyRenderPipelines {
     pub node_mesh_vertex_buffer: Buffer,
     pub node_mesh_index_buffer: Buffer,
     pub connection_vertex_buffer: Buffer,
+    pub connection_index_buffer: Buffer,
     pub node_instance_buffer: Buffer,
     pub connection_instance_buffer: Buffer,
     pub grid_vertex_buffer: Buffer,
@@ -157,6 +158,13 @@ impl TopologyRenderPipelines {
             usage: BufferUsages::VERTEX,
         });
 
+        // Create connection index buffer
+        let connection_index_buffer = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("Connection Index Buffer"),
+            contents: bytemuck::cast_slice(CONNECTION_INDICES),
+            usage: BufferUsages::INDEX,
+        });
+
         // Create instance buffers (will be updated dynamically)
         let node_instance_buffer = device.create_buffer(&BufferDescriptor {
             label: Some("Node Instance Buffer"),
@@ -224,6 +232,7 @@ impl TopologyRenderPipelines {
             node_mesh_vertex_buffer,
             node_mesh_index_buffer,
             connection_vertex_buffer,
+            connection_index_buffer,
             node_instance_buffer,
             connection_instance_buffer,
             grid_vertex_buffer,
@@ -332,7 +341,7 @@ impl TopologyRenderPipelines {
                 compilation_options: Default::default(),
             }),
             primitive: PrimitiveState {
-                topology: PrimitiveTopology::LineList,
+                topology: PrimitiveTopology::TriangleList,
                 strip_index_format: None,
                 front_face: FrontFace::Ccw,
                 cull_mode: None,

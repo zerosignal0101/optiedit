@@ -67,19 +67,28 @@ impl TopologyRenderer {
         self.nodes.clear();
         self.connections.clear();
 
-        // Create node vertices (limited)
+        // Load JSON nodes (the problematic data)
+        self.load_json_nodes(&topology);
+
+        // Load JSON connections to see the problem
+        self.load_json_connections(&topology);
+    }
+
+    fn load_json_nodes(&mut self, topology: &FullTopologyData) {
+        println!("Loading {} JSON nodes", topology.elements.len());
+
         for (index, element) in topology.elements.iter().enumerate() {
             let node_type = ColorTheme::node_type_from_string(&element.node_type);
             let size = ColorTheme::get_node_size(node_type);
             let z_index = ColorTheme::get_node_z_index(node_type);
             let border_width = match node_type {
-                NodeType::Edfa => 2.0,  // Edfa has border
+                NodeType::Edfa => 2.0,
                 _ => 0.0,
             };
 
             let node_vertex = NodeVertex::new(
-                element.metadata.location.x * 10.0,
-                element.metadata.location.y * 10.0,
+                element.metadata.location.x,
+                element.metadata.location.y,
                 size.0,
                 size.1,
                 self.theme.get_node_color(node_type, NodeState::Normal),
@@ -91,66 +100,63 @@ impl TopologyRenderer {
 
             self.nodes.push(node_vertex);
         }
+    }
 
+    fn load_json_connections(&mut self, topology: &FullTopologyData) {
         // Create a map of element_id to position for quick lookup
         let mut node_positions = std::collections::HashMap::new();
-        println!("Loading {} nodes", topology.elements.len());
         for element in &topology.elements {
             node_positions.insert(&element.element_id, (element.metadata.location.x, element.metadata.location.y));
         }
 
-        // Create connection vertices with actual positions
-        println!("Loading {} connections", topology.connections.len());
-        let mut missing_start_nodes = 0;
-        let mut missing_end_nodes = 0;
+        println!("Loading {} JSON connections", topology.connections.len());
 
-        for connection in &topology.connections {
+        // Search for connections with actual distance across the entire dataset
+        let mut distance_connections = Vec::new();
+        let mut zero_distance_count = 0;
+        let mut total_distance = 0.0;
+
+        for (actual_index, connection) in topology.connections.iter().enumerate() {
             let (start_x, start_y) = node_positions.get(&connection.from_node)
                 .copied()
-                .unwrap_or_else(|| {
-                    missing_start_nodes += 1;
-                    println!("Warning: Could not find start node with ID: {}", connection.from_node);
-                    (0.0, 0.0)
-                });
-            let (mut end_x, mut end_y) = node_positions.get(&connection.to_node)
+                .unwrap_or((0.0, 0.0));
+            let (end_x, end_y) = node_positions.get(&connection.to_node)
                 .copied()
-                .unwrap_or_else(|| {
-                    missing_end_nodes += 1;
-                    println!("Warning: Could not find end node with ID: {}", connection.to_node);
-                    (0.0, 0.0)
-                });
+                .unwrap_or((0.0, 0.0));
 
-            
-            // Calculate connection distance to determine rendering strategy
+            // Calculate distance
             let distance = ((end_x - start_x).powi(2) + (end_y - start_y).powi(2)).sqrt();
 
-            // Classify connections based on distance
-            let (connection_type, line_width, connection_color) = if distance < 1.0 {
-                // Zero-distance or very short connections - logical connections
-                (2u32, 2.0, self.theme.connection_selected)  // Type 2, thin, different color
+            if distance > 1.0 {
+                distance_connections.push((actual_index, connection, distance, start_x, start_y, end_x, end_y));
+                total_distance += distance;
             } else {
-                // Normal distance connections - physical connections
-                (1u32, 8.0, self.theme.connection_normal)    // Type 1, thick, normal color
-            };
-
-            let connection_vertex = ConnectionVertex::new(
-                start_x, start_y,
-                end_x, end_y,
-                connection_color,
-                line_width,
-                0,    // Normal state
-                connection_type,
-            );
-
-            self.connections.push(connection_vertex);
+                zero_distance_count += 1;
+            }
         }
 
-        if missing_start_nodes > 0 || missing_end_nodes > 0 {
-            println!("Connection loading summary: {} missing start nodes, {} missing end nodes",
-                     missing_start_nodes, missing_end_nodes);
+        println!("Found {} connections with distance > 1.0, {} zero-distance connections",
+                distance_connections.len(), zero_distance_count);
+
+        if distance_connections.is_empty() {
+            println!("WARNING: No connections with distance > 1.0 found in the entire dataset!");
+            return;
+        }
+
+        for &(actual_index, connection, distance, start_x, start_y, end_x, end_y) in distance_connections.iter() {
+
+            self.connections.push(ConnectionVertex::new(
+                start_x,
+                start_y,
+                end_x,
+                end_y,
+                self.theme.connection_normal,
+                8.0,  // Line width
+                0,    // Normal state
+                1u32,  // Connection type
+            ));
         }
     }
-
 
     pub fn update_camera(&mut self, projection_matrix: glam::Mat4, view_matrix: glam::Mat4) {
         self.uniforms.update_projection(projection_matrix);
@@ -247,13 +253,17 @@ impl TopologyRenderer {
         render_pass.set_vertex_buffer(0, self.pipelines.connection_vertex_buffer.slice(..));
         render_pass.set_vertex_buffer(1, self.pipelines.connection_instance_buffer.slice(..));
 
+        // Add index buffer for connection quads
+        render_pass.set_index_buffer(self.pipelines.connection_index_buffer.slice(..), IndexFormat::Uint16);
+
         // Set storage bind group for connections
         if let Some(ref bind_group) = self.connection_storage_bind_group {
             render_pass.set_bind_group(1, bind_group, &[]);
         }
 
         let num_connections = self.connections.len() as u32;
-        render_pass.draw(0..2, 0..num_connections);
+        // Use indexed drawing for quads (6 indices per connection)
+        render_pass.draw_indexed(0..6, 0, 0..num_connections);
     }
 
     fn render_nodes(&self, render_pass: &mut RenderPass) {

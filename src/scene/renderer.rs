@@ -42,7 +42,7 @@ impl TopologyRenderer {
         uniforms.set_srgb_conversion(needs_srgb_conversion);
 
         // Create text system
-        let text_system = TopologyTextSystem::new(device, queue, config);
+        let text_system = TopologyTextSystem::new(device, queue, config, config.format, needs_srgb_conversion);
 
         Self {
             pipelines,
@@ -197,7 +197,6 @@ impl TopologyRenderer {
 
     pub fn update_screen_size(&mut self, width: f32, height: f32) {
         self.uniforms.update_screen_size(width, height);
-        self.text_system.update_resolution(width as u32, height as u32);
     }
 
     pub fn update_time(&mut self, time: f32) {
@@ -480,7 +479,11 @@ impl TopologyRenderer {
         }
     }
 
-    pub fn render<'a>(&'a self, render_pass: &mut RenderPass<'a>) {
+    pub fn prepare_text(&mut self, device: &Device, queue: &Queue, camera: &crate::camera::Camera) -> Result<(), Box<dyn std::error::Error>> {
+        self.text_system.prepare(device, queue, camera)
+    }
+
+    pub fn render_topology<'a>(&'a mut self, render_pass: &mut RenderPass<'a>) {
         // Update uniforms
         render_pass.set_bind_group(0, &self.pipelines.bind_group, &[]);
 
@@ -498,11 +501,42 @@ impl TopologyRenderer {
 
         // Render nodes (on top of arrows)
         self.render_nodes(render_pass);
+    }
 
-        // Render text labels (placeholder)
-        if let Err(e) = self.text_system.render(render_pass) {
-            eprintln!("Text rendering error: {:?}", e);
+    pub fn render_text<'a>(&'a mut self, device: &Device, queue: &Queue, view: &TextureView) -> Result<(), Box<dyn std::error::Error>> {
+        // Create a separate render pass for text without depth buffer
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Text Render Encoder"),
+        });
+
+        {
+            let mut text_render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Text Render Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,  // Don't clear, preserve existing content
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None, // No depth attachment for text rendering
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+
+            self.text_system.render(&mut text_render_pass)?;
         }
+
+        // Submit text rendering commands
+        queue.submit(std::iter::once(encoder.finish()));
+        Ok(())
+    }
+
+    pub fn render<'a>(&'a mut self, render_pass: &mut RenderPass<'a>) {
+        // Render topology elements (grid, connections, arrows, nodes)
+        self.render_topology(render_pass);
     }
 
     fn create_storage_bind_groups(&mut self, device: &Device) {
@@ -531,21 +565,7 @@ impl TopologyRenderer {
         }));
     }
 
-    pub fn prepare_text(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        encoder: &mut CommandEncoder,
-        view: &TextureView,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        self.text_system.prepare(device, queue, encoder, view)?;
-        Ok(())
-    }
-
-    pub fn trim_text_atlas(&mut self) {
-        self.text_system.trim_atlas();
-    }
-
+    
     fn render_grid(&self, render_pass: &mut RenderPass) {
         render_pass.set_pipeline(&self.pipelines.grid_pipeline);
         render_pass.set_vertex_buffer(0, self.pipelines.grid_vertex_buffer.slice(..));
@@ -669,6 +689,14 @@ impl TopologyRenderer {
         for i in 0..node_count {
             self.set_node_state(i, NodeState::Normal);
         }
+    }
+
+    pub fn update_text_resolution(&mut self, width: u32, height: u32, queue: &Queue) {
+        self.text_system.update_resolution(width, height, queue);
+    }
+
+    pub fn trim_text_atlas(&mut self) {
+        self.text_system.trim_atlas();
     }
 }
 

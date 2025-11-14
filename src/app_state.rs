@@ -23,21 +23,13 @@ pub struct State {
     pub config: wgpu::SurfaceConfiguration,
     pub is_surface_configured: bool,
 
-    // Glyphon related fields
-    pub glyphon_font_system: glyphon::FontSystem,
-    pub glyphon_viewport: glyphon::Viewport,
-    pub glyphon_swash_cache: glyphon::SwashCache,
-    pub glyphon_atlas: glyphon::TextAtlas,
-    pub glyphon_renderer: glyphon::TextRenderer,
-    pub glyphon_buffers: Vec<glyphon::Buffer>,
-
     pub camera: Camera,
     pub camera_needs_update: bool,
 
     // Depth texture
     pub depth_texture: crate::texture::Texture,
 
-    // Topology renderer
+    // Topology renderer (now includes text system)
     pub topology_renderer: TopologyRenderer,
 
     pub mouse_current_pos_screen: Vec2,
@@ -122,34 +114,6 @@ impl State {
         };
         surface.configure(&device, &config);
 
-        // --- Glyphon Initialization ---
-        let mut glyphon_font_system = glyphon::FontSystem::new_with_fonts([
-            glyphon::fontdb::Source::Binary(Arc::new(include_bytes!(
-                "../assets/fonts/Iced-Icons.ttf"
-            ))),
-            glyphon::fontdb::Source::Binary(Arc::new(include_bytes!(
-                "../assets/fonts/Roboto-Regular.ttf"
-            ))),
-            glyphon::fontdb::Source::Binary(Arc::new(include_bytes!(
-                "../assets/fonts/bootstrap-icons.ttf"
-            ))),
-        ]);
-        let glyphon_swash_cache = glyphon::SwashCache::new();
-        let glyphon_cache = glyphon::Cache::new(&device);
-        let glyphon_viewport = glyphon::Viewport::new(&device, &glyphon_cache);
-        let color_mode = if needs_shader_srgb_output_conversion {
-            glyphon::ColorMode::Web
-        } else {
-            glyphon::ColorMode::Accurate
-        };
-        let mut glyphon_atlas = glyphon::TextAtlas::with_color_mode(&device, &queue, &glyphon_cache, texture_format, color_mode);
-        let glyphon_renderer = glyphon::TextRenderer::new(&mut glyphon_atlas, &device, wgpu::MultisampleState::default(), None);
-
-        // Minimal text buffers
-        let glyphon_buffers = vec![
-            glyphon::Buffer::new(&mut glyphon_font_system, glyphon::Metrics::relative(10.0, 16.0))
-        ];
-
         #[allow(unused_mut)]
         let mut camera = Camera::new(size.width, size.height);
 
@@ -171,8 +135,6 @@ impl State {
 
         Ok( Self {
             surface, device, queue, config, is_surface_configured: false,
-            glyphon_font_system, glyphon_swash_cache, glyphon_viewport,
-            glyphon_atlas, glyphon_renderer, glyphon_buffers,
             camera, camera_needs_update: true,
             depth_texture,
             topology_renderer,
@@ -189,21 +151,14 @@ impl State {
             self.surface.configure(&self.device, &self.config);
             self.depth_texture = crate::texture::Texture::create_depth_texture(&self.device, &self.config, "depth_texture");
 
-            // Update glyphon buffer size
-            for glyphon_buffer in self.glyphon_buffers.iter_mut() {
-                glyphon_buffer.set_size(
-                    &mut self.glyphon_font_system,
-                    Some(width as f32),
-                    Some(height as f32),
-                );
-                glyphon_buffer.shape_until_scroll(&mut self.glyphon_font_system, false);
-            }
-
             self.camera.update_aspect_ratio(width, height);
             self.camera_needs_update = true;
 
-            // Update topology renderer
+            // Update topology renderer (includes text system)
             self.topology_renderer.update_screen_size(width as f32, height as f32);
+
+            // Update text system resolution
+            self.topology_renderer.update_text_resolution(width, height, &self.queue);
             self.is_surface_configured = true;
             // No request_redraw here, it's App's responsibility
         }

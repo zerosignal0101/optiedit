@@ -9,7 +9,6 @@ impl State {
             return Ok(());
         }
 
-        // Update glyphon viewport
         let width = self.config.width;
         let height = self.config.height;
 
@@ -17,11 +16,6 @@ impl State {
             log::warn!("Attempting to render with zero width or height, skipping.");
             return Ok(());
         }
-
-        self.glyphon_viewport.update(&self.queue, glyphon::Resolution { width, height });
-
-        // --- Prepare Glyphon Text Areas ---
-        let mut text_areas = Vec::new();
 
         // --- FPS Calculation ---
         self.frame_count_in_second += 1;
@@ -35,19 +29,20 @@ impl State {
         }
         // --- End FPS Calculation ---
 
-        // 获取相机在世界坐标中可见的区域，用于粗粒度裁剪
-        let (world_visible_min, world_visible_max) = self.camera.get_world_clip_bounds();
+        // --- Prepare Topology Renderer ---
+        // Update topology renderer with separated camera matrices and time
+        let projection_matrix = self.camera.build_projection_matrix();
+        let view_matrix = self.camera.build_view_matrix();
+        self.topology_renderer.update_camera(projection_matrix, view_matrix);
+        self.topology_renderer.update_time(now.elapsed().as_secs_f32());
 
-        // Prepare glyphon text for rendering (uploads glyph textures)
-        self.glyphon_renderer.prepare(
-            &self.device,
-            &self.queue,
-            &mut self.glyphon_font_system,
-            &mut self.glyphon_atlas,
-            &self.glyphon_viewport,
-            text_areas, // Pass the vector of TextAreas
-            &mut self.glyphon_swash_cache,
-        ).unwrap();
+        // Update buffers
+        self.topology_renderer.update_buffers(&self.queue);
+
+        // Prepare text system with current camera state
+        if let Err(e) = self.topology_renderer.prepare_text(&self.device, &self.queue, &self.camera) {
+            log::error!("Failed to prepare text rendering: {:?}", e);
+        }
 
         let output = self.surface.get_current_texture()?;
         let view = output
@@ -84,27 +79,22 @@ impl State {
                 occlusion_query_set: None,
             });
 
-            // --- Prepare Topology Renderer ---
-            // Update topology renderer with separated camera matrices and time
-            let projection_matrix = self.camera.build_projection_matrix();
-            let view_matrix = self.camera.build_view_matrix();
-            self.topology_renderer.update_camera(projection_matrix, view_matrix);
-            self.topology_renderer.update_time(now.elapsed().as_secs_f32());
-
-            // Update buffers
-            self.topology_renderer.update_buffers(&self.queue);
-
-            // Render topology
+            // Render topology elements (grid, connections, arrows, nodes)
             self.topology_renderer.render(&mut render_pass);
-
-            // --- Draw Glyphon Text ---
-            self.glyphon_renderer.render(&self.glyphon_atlas, &self.glyphon_viewport, &mut render_pass).unwrap();
         }
 
+        // Submit topology rendering first
         self.queue.submit(std::iter::once(encoder.finish()));
+
+        // Render text in a separate pass without depth buffer
+        if let Err(e) = self.topology_renderer.render_text(&self.device, &self.queue, &view) {
+            log::error!("Failed to render text: {:?}", e);
+        }
+
         output.present();
 
-        self.glyphon_atlas.trim();
+        // Trim text atlas to manage memory
+        self.topology_renderer.trim_text_atlas();
 
         Ok(())
     }

@@ -394,6 +394,7 @@ impl ArrowInstance {
             [0.0, 0.0]
         };
 
+        
         Self {
             tip_position: tip,
             base_position: base,

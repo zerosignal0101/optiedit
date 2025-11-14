@@ -2,7 +2,7 @@
 // This module provides algorithms to calculate where connection lines intersect with node boundaries
 
 use crate::config::{NodeType, ColorTheme, ConnectionType};
-use crate::scene::element::{ElementData, Location};
+use crate::scene::element::ElementData;
 
 /// Arrow positioning information
 #[derive(Debug, Clone)]
@@ -28,14 +28,14 @@ pub fn calculate_arrow_positions(
             }
         }
         ConnectionType::Bidirectional => {
-            // Two arrows: one at each end
-            // Arrow 1: points from start to end (tip on end node)
-            if let Some(start_to_end_arrow) = calculate_single_arrow(from_element, to_element) {
-                positions.push(start_to_end_arrow);
+            // Two arrows: one pointing to each node, along the connection line
+            // Arrow 1: points to start node (from end to start)
+            if let Some(arrow_to_start) = calculate_arrow_towards_node(to_element, from_element) {
+                positions.push(arrow_to_start);
             }
-            // Arrow 2: points from end to start (tip on start node)
-            if let Some(end_to_start_arrow) = calculate_single_arrow(to_element, from_element) {
-                positions.push(end_to_start_arrow);
+            // Arrow 2: points to end node (from start to end)
+            if let Some(arrow_to_end) = calculate_arrow_towards_node(from_element, to_element) {
+                positions.push(arrow_to_end);
             }
         }
         ConnectionType::Undirected => {
@@ -88,6 +88,70 @@ fn calculate_single_arrow(
     }
 }
 
+/// Calculate an arrow that points towards a node from outside (for bidirectional connections)
+fn calculate_arrow_towards_node(
+    source_node: &ElementData,
+    target_node: &ElementData,
+) -> Option<ArrowPosition> {
+    let source_pos = (source_node.metadata.location.x, source_node.metadata.location.y);
+    let target_pos = (target_node.metadata.location.x, target_node.metadata.location.y);
+
+    // Get node types and sizes
+    let target_node_type = ColorTheme::node_type_from_string(&target_node.node_type);
+    let (target_width, target_height) = ColorTheme::get_node_size(target_node_type);
+
+    // For bidirectional arrows, we want a short arrow near the target node
+    // Calculate a point close to the target node but not inside it
+    let source_to_target = (
+        target_pos.0 - source_pos.0,
+        target_pos.1 - source_pos.1,
+    );
+    let distance_to_target = (source_to_target.0 * source_to_target.0 + source_to_target.1 * source_to_target.1).sqrt();
+
+    // Normalize the direction and create a point some distance away from target node edge
+    let normalized_direction = if distance_to_target > 0.0 {
+        (source_to_target.0 / distance_to_target, source_to_target.1 / distance_to_target)
+    } else {
+        (0.0, 0.0)
+    };
+
+    // Calculate arrow base position: ensure it's outside the node
+    // Use a larger offset to account for different node sizes
+    let node_radius = target_width.max(target_height) * 0.5;
+    let arrow_base_offset = node_radius + 15.0; // Distance from node center for arrow base
+    let arrow_base_point = (
+        target_pos.0 - normalized_direction.0 * arrow_base_offset,
+        target_pos.1 - normalized_direction.1 * arrow_base_offset,
+    );
+
+    // Calculate intersection point on target node edge
+    let target_intersection = calculate_node_boundary_intersection(
+        arrow_base_point, target_pos,
+        target_node_type, target_width, target_height
+    );
+
+    if let Some(edge_point) = target_intersection {
+        // Arrow points FROM outside TO target node edge
+        // Tip should be on the node edge, base should be a fixed distance away from tip
+        let tip_pos = edge_point;
+        let arrow_length = 12.0; // Fixed arrow length
+        let direction_away_from_node = normalize_direction(tip_pos, arrow_base_point);
+        let base_pos = (
+            tip_pos.0 + direction_away_from_node.0 * arrow_length,
+            tip_pos.1 + direction_away_from_node.1 * arrow_length,
+        );
+        let towards_node = normalize_direction(base_pos, tip_pos);
+
+        Some(ArrowPosition {
+            tip_position: tip_pos,
+            base_position: base_pos,
+            direction: towards_node,
+        })
+    } else {
+        None
+    }
+}
+
 /// Calculate where a line from external point to node center intersects with the node boundary
 fn calculate_node_boundary_intersection(
     external_point: (f32, f32),
@@ -97,16 +161,12 @@ fn calculate_node_boundary_intersection(
     node_height: f32,
 ) -> Option<(f32, f32)> {
     match node_type {
-        NodeType::Edfa | NodeType::Roadm => {
-            // EDFAs and ROADMs are rendered as rectangles
-            calculate_rectangle_intersection(external_point, node_center, node_width, node_height)
-        }
-        NodeType::RamanFiber | NodeType::Fiber | NodeType::Fused => {
-            // These fiber types are rendered as circles
+        NodeType::Transceiver | NodeType::Roadm | NodeType::Fused => {
+            // Transceiver, Roadm, Fused are rendered as circles (matches shader logic)
             calculate_circle_intersection(external_point, node_center, node_width.min(node_height) * 0.5)
         }
-        NodeType::Transceiver => {
-            // Transceivers are rendered as rectangles
+        NodeType::Edfa | NodeType::Fiber | NodeType::RamanFiber => {
+            // EDFAs, Fiber, RamanFiber are rendered as rectangles (matches shader logic)
             calculate_rectangle_intersection(external_point, node_center, node_width, node_height)
         }
     }
@@ -119,8 +179,8 @@ fn calculate_rectangle_intersection(
     width: f32,
     height: f32,
 ) -> Option<(f32, f32)> {
-    let dx = external_point.0 - center.0;
-    let dy = external_point.1 - center.1;
+    let dx = center.0 - external_point.0;  // Changed direction: from external to center
+    let dy = center.1 - external_point.1;
 
     let half_width = width * 0.5;
     let half_height = height * 0.5;
@@ -133,45 +193,50 @@ fn calculate_rectangle_intersection(
     // Calculate intersection with rectangle edges
     let mut t_min = f32::INFINITY;
     let mut intersection_point = center;
+    let mut found_intersection = false;
 
     // Check intersection with each edge
     if dx.abs() > 0.001 {
-        // Left edge
-        let t_left = (-half_width - dx) / dx;
+        // Left edge (x = center.x - half_width)
+        let t_left = (center.0 - half_width - external_point.0) / dx;
         let y_left = external_point.1 + t_left * dy;
-        if t_left > 0.0 && t_left < t_min && y_left >= -half_height && y_left <= half_height {
+        if t_left >= 0.0 && t_left < t_min && y_left >= center.1 - half_height && y_left <= center.1 + half_height {
             t_min = t_left;
-            intersection_point = (center.0 - half_width, center.1 + y_left);
+            intersection_point = (center.0 - half_width, y_left);
+            found_intersection = true;
         }
 
-        // Right edge
-        let t_right = (half_width - dx) / dx;
+        // Right edge (x = center.x + half_width)
+        let t_right = (center.0 + half_width - external_point.0) / dx;
         let y_right = external_point.1 + t_right * dy;
-        if t_right > 0.0 && t_right < t_min && y_right >= -half_height && y_right <= half_height {
+        if t_right >= 0.0 && t_right < t_min && y_right >= center.1 - half_height && y_right <= center.1 + half_height {
             t_min = t_right;
-            intersection_point = (center.0 + half_width, center.1 + y_right);
+            intersection_point = (center.0 + half_width, y_right);
+            found_intersection = true;
         }
     }
 
     if dy.abs() > 0.001 {
-        // Bottom edge
-        let t_bottom = (-half_height - dy) / dy;
+        // Bottom edge (y = center.y - half_height)
+        let t_bottom = (center.1 - half_height - external_point.1) / dy;
         let x_bottom = external_point.0 + t_bottom * dx;
-        if t_bottom > 0.0 && t_bottom < t_min && x_bottom >= -half_width && x_bottom <= half_width {
+        if t_bottom >= 0.0 && t_bottom < t_min && x_bottom >= center.0 - half_width && x_bottom <= center.0 + half_width {
             t_min = t_bottom;
-            intersection_point = (center.0 + x_bottom, center.1 - half_height);
+            intersection_point = (x_bottom, center.1 - half_height);
+            found_intersection = true;
         }
 
-        // Top edge
-        let t_top = (half_height - dy) / dy;
+        // Top edge (y = center.y + half_height)
+        let t_top = (center.1 + half_height - external_point.1) / dy;
         let x_top = external_point.0 + t_top * dx;
-        if t_top > 0.0 && t_top < t_min && x_top >= -half_width && x_top <= half_width {
+        if t_top >= 0.0 && t_top < t_min && x_top >= center.0 - half_width && x_top <= center.0 + half_width {
             t_min = t_top;
-            intersection_point = (center.0 + x_top, center.1 + half_height);
+            intersection_point = (x_top, center.1 + half_height);
+            found_intersection = true;
         }
     }
 
-    if t_min < f32::INFINITY {
+    if found_intersection {
         Some(intersection_point)
     } else {
         None
@@ -196,9 +261,10 @@ fn calculate_circle_intersection(
     let distance = distance_squared.sqrt();
 
     // Calculate intersection point along the line from external point to center
-    let t = radius / distance;
+    // We want the point where the line from external_point to center hits the circle edge
+    let t = (distance - radius) / distance;
 
-    if t > 0.0 && t <= 1.0 {
+    if t >= 0.0 && t <= 1.0 {
         let intersection_x = external_point.0 + t * (center.0 - external_point.0);
         let intersection_y = external_point.1 + t * (center.1 - external_point.1);
         Some((intersection_x, intersection_y))
@@ -212,7 +278,7 @@ fn calculate_arrow_base_position(
     tip_position: (f32, f32),
     opposite_position: (f32, f32),
 ) -> (f32, f32) {
-    let direction = normalize_direction(opposite_position, tip_position);
+    let direction = normalize_direction(tip_position, opposite_position);
     let arrow_offset = 12.0; // Distance from tip to base
 
     (

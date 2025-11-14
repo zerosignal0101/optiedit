@@ -254,13 +254,14 @@ impl ColorTheme {
     }
 
     pub fn node_type_from_string(s: &str) -> NodeType {
-        match s {
-            "Transceiver" => NodeType::Transceiver,
-            "Roadm" => NodeType::Roadm,
-            "Edfa" => NodeType::Edfa,
-            "Fiber" => NodeType::Fiber,
-            "RamanFiber" => NodeType::RamanFiber,
-            "Fused" => NodeType::Fused,
+        match s.to_lowercase().as_str() {
+            "transceiver" => NodeType::Transceiver,
+            "roadm" => NodeType::Roadm,
+            "edfa" => NodeType::Edfa,
+            "fiber" => NodeType::Fiber,
+            "ramanfiber" => NodeType::RamanFiber,
+            "raman_fiber" => NodeType::RamanFiber,
+            "fused" => NodeType::Fused,
             _ => NodeType::RamanFiber, // Default fallback
         }
     }

@@ -126,9 +126,11 @@ impl State {
         // Create topology renderer
         let mut topology_renderer = TopologyRenderer::new(&device, &queue, &config, needs_shader_srgb_output_conversion);
 
-        // Create test connections for debugging
-        debug!("Creating test connections...");
-        topology_renderer.create_test_connections(&device);
+        // Load sample topology directly for text performance testing
+        debug!("Loading sample topology for text performance testing...");
+        let sample_json = include_str!("../assets/data/pan_europe_network.json");
+        let topology: FullTopologyData = serde_json::from_str(sample_json).expect("Failed to parse sample topology");
+        topology_renderer.load_topology(topology, &device);
 
         // Start with empty topology
         debug!("Starting topology renderer...");

@@ -118,11 +118,21 @@ impl TopologyTextSystem {
 
             self.text_labels.push(text_label);
 
-            // Create corresponding glyphon buffer
-            let buffer = glyphon::Buffer::new(
+            // Create corresponding glyphon buffer and immediately set text
+            let mut buffer = glyphon::Buffer::new(
                 &mut self.glyphon_font_system,
                 glyphon::Metrics::relative(10.0, 16.0)
             );
+
+            // Immediately set the text to avoid empty buffers
+            buffer.set_text(
+                &mut self.glyphon_font_system,
+                &element.name,
+                &glyphon::Attrs::new().family(glyphon::Family::SansSerif),
+                glyphon::Shaping::Advanced,
+            );
+            buffer.shape_until_scroll(&mut self.glyphon_font_system, false);
+
             self.text_buffers.push(buffer);
         }
     }
@@ -153,10 +163,15 @@ impl TopologyTextSystem {
 
         let mut text_areas = Vec::new();
 
+        // Check if we need significant updates
+        let zoom_changed_significantly = (camera.zoom - self.last_camera_zoom).abs() > 0.05;
+        let position_changed_significantly = camera.position.distance(self.last_camera_position) > 20.0;
+        let needs_update = zoom_changed_significantly || position_changed_significantly;
+
         // Get world visible bounds for viewport culling
         let (world_visible_min, world_visible_max) = camera.get_world_clip_bounds();
 
-        // First pass: Update all text buffers that are visible
+        // First pass: Find visible elements and collect their indices
         let mut visible_indices = Vec::new();
         for (i, label) in self.text_labels.iter().enumerate() {
             // 1. Viewport culling - skip if outside visible world bounds
@@ -181,42 +196,32 @@ impl TopologyTextSystem {
             visible_indices.push((i, screen_pos, screen_radius));
         }
 
-        // Update text buffers for visible labels
-        for &(i, screen_pos, screen_radius) in &visible_indices {
-            let label = &self.text_labels[i];
-
-            // 3. Calculate dynamic font size
-            let target_base_font_size_world = 6.0; // Base font size in world units
+        // Only update text buffers when significant changes occur
+        if needs_update {
+            // Calculate font size once for all visible elements (since it only depends on zoom)
+            let target_base_font_size_world = 6.0;
             let actual_font_size_screen = target_base_font_size_world * camera.zoom * (self.resolution.1 as f32 / 2.0);
             let clamped_font_size = actual_font_size_screen.clamp(8.0, 24.0);
 
-            // Update text buffer
-            if let Some(buffer) = self.text_buffers.get_mut(i) {
-                let metrics = glyphon::Metrics::new(clamped_font_size, clamped_font_size * 1.2);
-                buffer.set_metrics(&mut self.glyphon_font_system, metrics);
-
-                buffer.set_size(
-                    &mut self.glyphon_font_system,
-                    Some(self.resolution.0 as f32),
-                    Some(self.resolution.1 as f32),
-                );
-
-                buffer.set_text(
-                    &mut self.glyphon_font_system,
-                    &label.element_name,
-                    &glyphon::Attrs::new().family(glyphon::Family::SansSerif),
-                    glyphon::Shaping::Advanced,
-                );
-
-                buffer.shape_until_scroll(&mut self.glyphon_font_system, false);
+            // Update text buffers for visible labels only - this is much faster now
+            for &(i, _screen_pos, _screen_radius) in &visible_indices {
+                if let Some(buffer) = self.text_buffers.get_mut(i) {
+                    let metrics = glyphon::Metrics::new(clamped_font_size, clamped_font_size * 1.2);
+                    buffer.set_metrics(&mut self.glyphon_font_system, metrics);
+                    // No need to set text or reshape - it was done during initialization
+                }
             }
+
+            // Update cached camera state
+            self.last_camera_zoom = camera.zoom;
+            self.last_camera_position = camera.position;
         }
 
-        // Second pass: Create text areas using immutable borrows
+        // Second pass: Create text areas (this is cheap, can be done every frame)
         for &(i, screen_pos, screen_radius) in &visible_indices {
             let label = &self.text_labels[i];
 
-            // Calculate text dimensions
+            // Calculate text dimensions (cache this calculation if buffer unchanged)
             let mut text_width = 0.0;
             let mut text_height = 0.0;
             if let Some(buffer) = self.text_buffers.get(i) {
@@ -231,10 +236,10 @@ impl TopologyTextSystem {
             let label_left = screen_pos.x - label_offset_x - text_width;
             let label_top = screen_pos.y - text_height / 2.0; // Vertically center with node
 
-            // Get text color based on theme
+            // Get text color based on theme (cache this)
             let text_color = match self.theme.theme {
-                crate::config::Theme::Dark => glyphon::Color::rgb(230, 230, 230), // Light gray for dark theme
-                crate::config::Theme::Light => glyphon::Color::rgb(50, 50, 50), // Dark gray for light theme
+                crate::config::Theme::Dark => glyphon::Color::rgb(230, 230, 230),
+                crate::config::Theme::Light => glyphon::Color::rgb(50, 50, 50),
             };
 
             // Add text area for rendering

@@ -84,8 +84,6 @@ impl TopologyRenderer {
     }
 
     fn load_json_nodes(&mut self, topology: &FullTopologyData) {
-        println!("Loading {} JSON nodes", topology.elements.len());
-
         for (index, element) in topology.elements.iter().enumerate() {
             let node_type = ColorTheme::node_type_from_string(&element.node_type);
             let size = ColorTheme::get_node_size(node_type);
@@ -144,8 +142,6 @@ impl TopologyRenderer {
     }
 
     fn generate_arrows(&mut self, topology: &FullTopologyData) {
-        println!("Generating arrows for {} connections", topology.connections.len());
-
         // Create element lookup map
         let mut element_map = std::collections::HashMap::new();
         for element in &topology.elements {
@@ -192,9 +188,6 @@ impl TopologyRenderer {
                 }
             }
         }
-
-        println!("Generated {} arrow vertices ({} arrows)",
-                 self.arrows.len(), self.arrows.len() / 3);
     }
 
     pub fn update_camera(&mut self, projection_matrix: glam::Mat4, view_matrix: glam::Mat4) {

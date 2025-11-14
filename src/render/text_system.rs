@@ -164,7 +164,13 @@ impl TopologyTextSystem {
         let mut text_areas = Vec::new();
 
         // Check if we need significant updates
-        let zoom_changed_significantly = (camera.zoom - self.last_camera_zoom).abs() > 0.05;
+        // Use relative change instead of absolute difference for better responsiveness at high zoom levels
+        let zoom_change_ratio = if self.last_camera_zoom != 0.0 {
+            (camera.zoom - self.last_camera_zoom).abs() / self.last_camera_zoom.abs()
+        } else {
+            (camera.zoom - self.last_camera_zoom).abs()
+        };
+        let zoom_changed_significantly = zoom_change_ratio > 0.02; // 2% relative change threshold
         let position_changed_significantly = camera.position.distance(self.last_camera_position) > 20.0;
         let needs_update = zoom_changed_significantly || position_changed_significantly;
 
@@ -188,7 +194,7 @@ impl TopologyTextSystem {
             let screen_radius = camera.world_radius_to_screen_pixels(label.screen_radius);
 
             // 2. LOD culling - skip if node is too small
-            const MIN_DISPLAY_SCREEN_RADIUS: f32 = 80.0;
+            const MIN_DISPLAY_SCREEN_RADIUS: f32 = 30.0;
             if screen_radius < MIN_DISPLAY_SCREEN_RADIUS {
                 continue;
             }

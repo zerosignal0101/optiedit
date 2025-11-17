@@ -335,34 +335,38 @@ impl ApplicationHandler<UserCommand> for App {
                 let screen_pos = Vec2::new(position.x as f32, position.y as f32);
                 state.mouse_current_pos_screen = screen_pos;
 
-                debug!("Cursor moved to: ({:.1}, {:.1}), left_pressed: {}, mode: {:?}",
-                    screen_pos.x, screen_pos.y, state.is_mouse_left_pressed, state.interaction_manager.mode);
+                // Skip expensive hover updates during dragging operations for better performance
+                let should_skip_hover = state.is_mouse_left_pressed &&
+                    (state.interaction_manager.mode == crate::interaction::InteractionMode::Dragging ||
+                     state.interaction_manager.mode == crate::interaction::InteractionMode::Normal);
 
-                // Handle mouse move through interaction system
-                let events = state.handle_mouse_move(screen_pos);
-
-                // Update hover visual feedback
-                state.update_hover_visual_feedback();
-
-                // Handle camera panning if needed
-                if state.is_mouse_left_pressed {
-                    // Only pan if we're not dragging an element
-                    if state.interaction_manager.mode != crate::interaction::InteractionMode::Dragging {
-                        debug!("CAMERA PAN: updating camera position");
-                        state.camera.pan(screen_pos);
-                        state.camera_needs_update = true;
-                        needs_redraw = true;
-                    } else {
-                        debug!("NOT PANNING: we're dragging elements instead");
-                        // We're dragging an element, update the drag state instead of panning
-                        // The node position updates are handled in handle_mouse_move
-                        needs_redraw = true;
-                    }
-                } else {
-                    debug!("MOUSE NOT PRESSED - no panning or dragging");
+                // Skip cursor debug logging during dragging for better performance
+                if !should_skip_hover {
+                    debug!("Cursor moved to: ({:.1}, {:.1}), left_pressed: {}, mode: {:?}",
+                        screen_pos.x, screen_pos.y, state.is_mouse_left_pressed, state.interaction_manager.mode);
                 }
 
-                needs_redraw = true; // Hover feedback needs redraw
+                if should_skip_hover {
+                    // Only handle dragging/camera panning, skip hover detection
+                    if state.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
+                        // Node dragging - update positions without hover testing
+                        let events = state.handle_mouse_move_no_hover(screen_pos);
+                        debug!("Dragging elements - skipped hover detection for performance");
+                    } else {
+                        // Camera panning - update camera position without hover testing
+                        state.camera.pan(screen_pos);
+                        state.camera_needs_update = true;
+                        debug!("Camera panning - skipped hover detection for performance");
+                    }
+                } else {
+                    // Normal operation with full hover detection
+                    let events = state.handle_mouse_move(screen_pos);
+                    // Update hover visual feedback
+                    state.update_hover_visual_feedback();
+                    debug!("Normal operation - full hover detection enabled");
+                }
+
+                needs_redraw = true; // Always need redraw for cursor movement
             },
             WindowEvent::MouseWheel { delta, .. } => {
                 let y_scroll_delta = match delta {

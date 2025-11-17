@@ -46,9 +46,12 @@ pub struct InteractionManager {
     pub is_ctrl_pressed: bool,
     pub is_shift_pressed: bool,
 
-    // Hit testing
+    // Hit testing with performance optimization
     pub hovered_element: Option<ElementType>,
     pub last_click_element: Option<ElementType>,
+    cached_hit_result: Option<HitTestResult>,
+    last_hit_test_position: Vec2,
+    hit_test_threshold: f32,
 
     // Box selection
     pub box_selection_start: Option<Vec2>,
@@ -69,10 +72,19 @@ impl InteractionManager {
             is_mouse_right_pressed: false,
             is_ctrl_pressed: false,
             is_shift_pressed: false,
+
+            // Hit testing with performance optimization
             hovered_element: None,
             last_click_element: None,
+            cached_hit_result: None,
+            last_hit_test_position: Vec2::ZERO,
+            hit_test_threshold: 2.0, // Only re-run hit test if mouse moves this many pixels
+
+            // Box selection
             box_selection_start: None,
             box_selection_end: None,
+
+            // Dragging
             drag_start_position: Vec2::ZERO,
             dragged_elements: HashSet::new(),
         }
@@ -83,7 +95,13 @@ impl InteractionManager {
         self.mouse_position_world = world_pos;
     }
 
-    pub fn hit_test(&self, elements: &[ElementData], connections: &[ConnectionData]) -> Option<HitTestResult> {
+    pub fn hit_test(&mut self, elements: &[ElementData], connections: &[ConnectionData]) -> Option<HitTestResult> {
+        // Check if we can reuse cached result (performance optimization)
+        let position_delta = (self.mouse_position_world - self.last_hit_test_position).length();
+        if position_delta < self.hit_test_threshold && self.cached_hit_result.is_some() {
+            return self.cached_hit_result.clone();
+        }
+
         let mut closest_result: Option<HitTestResult> = None;
         let mut closest_distance = f32::INFINITY;
 

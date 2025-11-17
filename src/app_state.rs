@@ -280,7 +280,7 @@ impl State {
     }
 
     pub fn handle_mouse_move(&mut self, screen_pos: Vec2) -> Vec<crate::interaction::mouse_handler::MouseEvent> {
-        debug!("APP_STATE: handle_mouse_move called at ({:.1}, {:.1})", screen_pos.x, screen_pos.y);
+        // debug!("APP_STATE: handle_mouse_move called at ({:.1}, {:.1})", screen_pos.x, screen_pos.y);
         let world_pos = self.camera.screen_to_world(screen_pos);
 
         // Update interaction manager
@@ -305,7 +305,7 @@ impl State {
                 let drag_delta = world_pos - last_world_pos;
 
                 if drag_delta.length() > 0.1 { // Only update if there's meaningful movement
-                    log::debug!("Node drag delta: ({:.1}, {:.1})", drag_delta.x, drag_delta.y);
+                    // log::debug!("Node drag delta: ({:.1}, {:.1})", drag_delta.x, drag_delta.y);
 
                     // Collect dragged node IDs to avoid borrow conflict
                     let dragged_nodes: Vec<String> = self.interaction_manager.dragged_elements.iter().cloned().collect();
@@ -332,6 +332,48 @@ impl State {
         }
 
         events
+    }
+
+    /// Handle mouse movement without hit testing for better performance during dragging operations
+    pub fn handle_mouse_move_no_hover(&mut self, screen_pos: Vec2) -> Vec<crate::interaction::mouse_handler::MouseEvent> {
+        let world_pos = self.camera.screen_to_world(screen_pos);
+
+        // Update interaction manager position only (no hit testing)
+        self.interaction_manager.update_mouse_position(screen_pos, world_pos);
+
+        // Handle dragging - update node positions
+        if self.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
+            // Calculate drag delta from last position to current position
+            if let Some(last_world_pos) = self.last_drag_world_pos {
+                let drag_delta = world_pos - last_world_pos;
+
+                if drag_delta.length() > 0.1 { // Only update if there's meaningful movement
+                    // Collect dragged node IDs to avoid borrow conflict
+                    let dragged_nodes: Vec<String> = self.interaction_manager.dragged_elements.iter().cloned().collect();
+                    for node_id in dragged_nodes {
+                        // Get current node position and apply incremental delta
+                        if let Some(current_pos) = self.topology_renderer.get_node_position_by_id(&node_id) {
+                            let new_pos = current_pos + drag_delta;
+                            self.update_node_position(&node_id, new_pos);
+
+                            // Update connections for this node
+                            self.topology_renderer.update_connections_for_node(&node_id);
+                        }
+                    }
+                    // Update GPU buffers to reflect position changes
+                    self.topology_renderer.update_gpu_buffers(&self.queue);
+                }
+            }
+
+            // Store current position for next frame
+            self.last_drag_world_pos = Some(world_pos);
+        } else {
+            // Reset last drag position when not dragging
+            self.last_drag_world_pos = None;
+        }
+
+        // Return empty events vector since we're not processing hover/click events
+        Vec::new()
     }
 
     pub fn handle_keyboard_input(&mut self, key: &winit::event::KeyEvent) {

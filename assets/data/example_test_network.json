@@ -1,0 +1,206 @@
+{
+  "elements": [
+    {
+      "name": "Roadm 1",
+      "type": "Roadm",
+      "type_variety": "default",
+      "metadata": {
+        "location": {
+          "x": -144.9803254827857,
+          "y": -94.12966147065163
+        }
+      },
+      "element_id": "1f0c3b55-46e6-677e-a126-d5838c32b786",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Transceiver 1",
+      "type": "Transceiver",
+      "type_variety": "OpenROADM MSA ver. 5.0",
+      "metadata": {
+        "location": {
+          "x": -207.48065649414062,
+          "y": -170.05606359863282
+        }
+      },
+      "element_id": "1f0c3b56-1f6e-6907-ad43-205279e4b6f3",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Edfa 1 -> 2",
+      "type": "Edfa",
+      "type_variety": "openroadm_ila_low_noise",
+      "metadata": {
+        "location": {
+          "x": -89.44487649395909,
+          "y": -44.794024670353394
+        }
+      },
+      "element_id": "1f0c3b56-ef58-62ae-b9cc-ba047841fb7c",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Fiber 1 -> 2",
+      "type": "Fiber",
+      "type_variety": "SSMF",
+      "metadata": {
+        "location": {
+          "x": -34.36848596809498,
+          "y": -38.00486335652844
+        }
+      },
+      "element_id": "1f0c3b57-ab9c-6825-8018-087d68538694",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Edfa 2 -> 1",
+      "type": "Edfa",
+      "type_variety": "openroadm_ila_low_noise",
+      "metadata": {
+        "location": {
+          "x": 37.38896948242187,
+          "y": -136.3143282470703
+        }
+      },
+      "element_id": "1f0c3b58-42e8-6af6-b4fd-2b323fab54d3",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Fiber 2 -> 1",
+      "type": "Fiber",
+      "type_variety": "SSMF",
+      "metadata": {
+        "location": {
+          "x": -48.68524932861328,
+          "y": -136.407470703125
+        }
+      },
+      "element_id": "1f0c3b59-6013-60fc-b1fc-580fa3429e38",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Roadm 2",
+      "type": "Roadm",
+      "type_variety": "default",
+      "metadata": {
+        "location": {
+          "x": 148.17640966796876,
+          "y": -92.75931042480468
+        }
+      },
+      "element_id": "1f0c3b59-d4b5-6f95-9bd0-20ca2f208227",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Transceiver 2",
+      "type": "Transceiver",
+      "type_variety": "OpenROADM MSA ver. 5.0",
+      "metadata": {
+        "location": {
+          "x": 205.12018056365847,
+          "y": -168.22256233108044
+        }
+      },
+      "element_id": "1f0c3b59-d4b5-6f96-be6a-136ae849971b",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Fused 1",
+      "type": "Fused",
+      "type_variety": "default",
+      "metadata": {
+        "location": {
+          "x": 17.845862072222744,
+          "y": -39.51886567765683
+        }
+      },
+      "element_id": "1f0c3b5c-bf36-6a06-b523-12894a3002f7",
+      "params": {},
+      "operational": {}
+    },
+    {
+      "name": "Fiber 1 -> 2 (Continued)",
+      "type": "Fiber",
+      "type_variety": "SSMF",
+      "metadata": {
+        "location": {
+          "x": 79.08581986524715,
+          "y": -50.08937108580795
+        }
+      },
+      "element_id": "1f0c3b5d-b15d-63d5-8ee0-7b60dfe05acd",
+      "params": {},
+      "operational": {}
+    }
+  ],
+  "connections": [
+    {
+      "from_node": "1f0c3b56-1f6e-6907-ad43-205279e4b6f3",
+      "to_node": "1f0c3b55-46e6-677e-a126-d5838c32b786",
+      "connection_id": "1f0c3b5a-51c1-6ecd-a828-08e046f02104"
+    },
+    {
+      "from_node": "1f0c3b55-46e6-677e-a126-d5838c32b786",
+      "to_node": "1f0c3b56-1f6e-6907-ad43-205279e4b6f3",
+      "connection_id": "1f0c3b5a-545b-6cd4-9784-3239458d7853"
+    },
+    {
+      "from_node": "1f0c3b59-d4b5-6f95-9bd0-20ca2f208227",
+      "to_node": "1f0c3b59-d4b5-6f96-be6a-136ae849971b",
+      "connection_id": "1f0c3b5a-5f82-6c0a-a31a-83824e2c9a92"
+    },
+    {
+      "from_node": "1f0c3b59-d4b5-6f96-be6a-136ae849971b",
+      "to_node": "1f0c3b59-d4b5-6f95-9bd0-20ca2f208227",
+      "connection_id": "1f0c3b5a-6220-6349-bba4-82547473bc7c"
+    },
+    {
+      "from_node": "1f0c3b55-46e6-677e-a126-d5838c32b786",
+      "to_node": "1f0c3b56-ef58-62ae-b9cc-ba047841fb7c",
+      "connection_id": "1f0c3b5a-78e0-699b-ac17-1e7e3f4c6e43"
+    },
+    {
+      "from_node": "1f0c3b56-ef58-62ae-b9cc-ba047841fb7c",
+      "to_node": "1f0c3b57-ab9c-6825-8018-087d68538694",
+      "connection_id": "1f0c3b5a-7d3a-6da1-b84d-8fe449b2dceb"
+    },
+    {
+      "from_node": "1f0c3b59-d4b5-6f95-9bd0-20ca2f208227",
+      "to_node": "1f0c3b58-42e8-6af6-b4fd-2b323fab54d3",
+      "connection_id": "1f0c3b5a-8b54-6a11-b279-ddfd3e764af9"
+    },
+    {
+      "from_node": "1f0c3b58-42e8-6af6-b4fd-2b323fab54d3",
+      "to_node": "1f0c3b59-6013-60fc-b1fc-580fa3429e38",
+      "connection_id": "1f0c3b5a-8f41-6c42-bf36-ff7c2f6587e6"
+    },
+    {
+      "from_node": "1f0c3b59-6013-60fc-b1fc-580fa3429e38",
+      "to_node": "1f0c3b55-46e6-677e-a126-d5838c32b786",
+      "connection_id": "1f0c3b5a-9352-68a7-a7ae-d6eac7e281f3"
+    },
+    {
+      "from_node": "1f0c3b57-ab9c-6825-8018-087d68538694",
+      "to_node": "1f0c3b5c-bf36-6a06-b523-12894a3002f7",
+      "connection_id": "1f0c3b5f-7ec1-6e4d-806c-33a2178e41bf"
+    },
+    {
+      "from_node": "1f0c3b5c-bf36-6a06-b523-12894a3002f7",
+      "to_node": "1f0c3b5d-b15d-63d5-8ee0-7b60dfe05acd",
+      "connection_id": "1f0c3b5f-844a-6c56-8adb-71147c4c9c6b"
+    },
+    {
+      "from_node": "1f0c3b5d-b15d-63d5-8ee0-7b60dfe05acd",
+      "to_node": "1f0c3b59-d4b5-6f95-9bd0-20ca2f208227",
+      "connection_id": "1f0c3b5f-8c39-62a6-96bc-7d8b1cb72c37"
+    }
+  ]
+}

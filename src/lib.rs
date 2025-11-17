@@ -1,16 +1,14 @@
-use std::{collections::HashMap, str::FromStr, sync::{Arc, Mutex}};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
-use log::{info, error};
+use log::{info, debug, error};
 use winit::{
     application::ApplicationHandler,
     event::*,
     event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
-    keyboard::{KeyCode, PhysicalKey, SmolStr},
+    keyboard::{KeyCode, PhysicalKey},
     window::Window,
 };
-use instant::Instant;
 use glam::Vec2;
-use serde::{Deserialize, Serialize};
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -20,8 +18,6 @@ use once_cell::sync::OnceCell;
 use wasm_bindgen_futures::{future_to_promise};
 #[cfg(target_arch = "wasm32")]
 use js_sys::Promise;
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::closure::Closure; // 如果我们在 Rust 中创建 JS 函数，仍然需要
 #[cfg(target_arch = "wasm32")]
 use js_sys::Function; // 用于接受 JS 函数并存储它们
 #[cfg(target_arch = "wasm32")]
@@ -37,6 +33,7 @@ mod render;
 mod scene;
 mod utils;
 mod config;
+mod interaction;
 
 use commands::UserCommand;
 use app_state::State;
@@ -289,40 +286,83 @@ impl ApplicationHandler<UserCommand> for App {
                 }
             }
             WindowEvent::MouseInput { state: mouse_button_state, button, .. } => {
-                match (button, mouse_button_state.is_pressed()) {
-                    (MouseButton::Left, true) => {
-                        state.is_mouse_left_pressed = true;
-                        log::info!("Mouse screen pos: {}, {}", state.mouse_current_pos_screen[0], state.mouse_current_pos_screen[1]);
-                        let mouse_world_pos = state.camera.screen_to_world(state.mouse_current_pos_screen);
-                        log::info!("Mouse world pos: {}, {}", mouse_world_pos[0], mouse_world_pos[1]);
-                        state.camera.start_panning(state.mouse_current_pos_screen);
-                        state.camera_needs_update = true;
-                        needs_redraw = true;
+                // First update hover state before handling mouse input
+                let elements = state.get_current_elements();
+                let connections = state.get_current_connections();
+                let hit_result = state.interaction_manager.hit_test(&elements, &connections);
+                state.interaction_manager.hovered_element = hit_result.as_ref().map(|h| h.element_type.clone());
 
-                        // ++ NEW: Simulate a node selection on left click for demonstration
-                        #[cfg(target_arch = "wasm32")]
-                        if let Some(proxy) = &self.proxy {
-                            let dummy_node_id = format!("node_{}_{}", state.mouse_current_pos_screen[0] as u32, state.mouse_current_pos_screen[1] as u32);
-                            log::info!("WASM: Simulating node selection on click: {}", dummy_node_id);
-                            if proxy.send_event(UserCommand::SimulateNodeSelection(dummy_node_id)).is_err() {
-                                log::error!("WASM: Failed to send SimulateNodeSelection on click event.");
-                            }
+                debug!("Mouse input: button={:?}, state={:?}, current_mode={:?}",
+                    button, mouse_button_state, state.interaction_manager.mode);
+
+                // Handle mouse input through the interaction system FIRST
+                let events = state.handle_mouse_input(button, mouse_button_state);
+
+                debug!("After processing interaction: mode is now {:?}", state.interaction_manager.mode);
+
+                // Update legacy mouse state for compatibility
+                if let MouseButton::Left = button {
+                    state.is_mouse_left_pressed = mouse_button_state.is_pressed();
+                    if mouse_button_state.is_pressed() {
+                        debug!("Left mouse button PRESSED");
+                        // Check interaction manager mode AFTER processing interaction system
+                        // If we're not in dragging mode, we can pan the camera
+                        let should_start_panning = state.interaction_manager.mode != crate::interaction::InteractionMode::Dragging;
+                        debug!("Should start panning: {} (current mode: {:?})",
+                            should_start_panning, state.interaction_manager.mode);
+
+                        if should_start_panning {
+                            debug!("Starting camera PAN");
+                            state.camera.start_panning(state.mouse_current_pos_screen);
+                            state.camera_needs_update = true;
+                            needs_redraw = true;
+                        } else {
+                            debug!("NOT starting pan - we're in dragging mode");
                         }
-                    }
-                    (MouseButton::Left, false) => {
-                        state.is_mouse_left_pressed = false;
+
+                        if let Some(hit_result) = hit_result {
+                            log::info!("Hit element: {:?}", hit_result.element_type);
+                        }
+                    } else {
+                        debug!("Left mouse button RELEASED - ending panning");
                         state.camera.end_panning();
                     }
-                    _ => {}
                 }
+
+                needs_redraw = true; // Interaction always needs redraw
             },
             WindowEvent::CursorMoved { position, .. } => {
-                state.mouse_current_pos_screen = Vec2::new(position.x as f32, position.y as f32);
+                let screen_pos = Vec2::new(position.x as f32, position.y as f32);
+                state.mouse_current_pos_screen = screen_pos;
+
+                debug!("Cursor moved to: ({:.1}, {:.1}), left_pressed: {}, mode: {:?}",
+                    screen_pos.x, screen_pos.y, state.is_mouse_left_pressed, state.interaction_manager.mode);
+
+                // Handle mouse move through interaction system
+                let events = state.handle_mouse_move(screen_pos);
+
+                // Update hover visual feedback
+                state.update_hover_visual_feedback();
+
+                // Handle camera panning if needed
                 if state.is_mouse_left_pressed {
-                    state.camera.pan(state.mouse_current_pos_screen);
-                    state.camera_needs_update = true;
-                    needs_redraw = true;
+                    // Only pan if we're not dragging an element
+                    if state.interaction_manager.mode != crate::interaction::InteractionMode::Dragging {
+                        debug!("CAMERA PAN: updating camera position");
+                        state.camera.pan(screen_pos);
+                        state.camera_needs_update = true;
+                        needs_redraw = true;
+                    } else {
+                        debug!("NOT PANNING: we're dragging elements instead");
+                        // We're dragging an element, update the drag state instead of panning
+                        // The node position updates are handled in handle_mouse_move
+                        needs_redraw = true;
+                    }
+                } else {
+                    debug!("MOUSE NOT PRESSED - no panning or dragging");
                 }
+
+                needs_redraw = true; // Hover feedback needs redraw
             },
             WindowEvent::MouseWheel { delta, .. } => {
                 let y_scroll_delta = match delta {
@@ -336,41 +376,32 @@ impl ApplicationHandler<UserCommand> for App {
                 state.camera_needs_update = true;
                 needs_redraw = true;
             },
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(code),
-                        state: key_state,
-                        repeat,
-                        ..
-                    },
-                ..
-            } => {
-                if key_state == ElementState::Pressed && !repeat {
-                    match code {
-                        KeyCode::KeyT => {
-                            // Load topology on 'T' key press
-                            info!("Loading topology from JSON...");
-                            if let Err(e) = state.load_sample_topology() {
-                                error!("Failed to load topology: {}", e);
-                            } else {
-                                info!("Topology loaded successfully!");
-                                needs_redraw = true;
+            WindowEvent::KeyboardInput { event, .. } => {
+                // Handle special keys first
+                if event.state == ElementState::Pressed && !event.repeat {
+                    if let PhysicalKey::Code(code) = event.physical_key {
+                        match code {
+                            KeyCode::KeyT => {
+                                // Load topology on 'T' key press
+                                info!("Loading topology from JSON...");
+                                if let Err(e) = state.load_sample_topology() {
+                                    error!("Failed to load topology: {}", e);
+                                } else {
+                                    info!("Topology loaded successfully!");
+                                    needs_redraw = true;
+                                }
+                            }
+                            _ => {
+                                // Handle all other keys through interaction system
+                                // This includes shortcuts like Ctrl+A, Delete, etc.
                             }
                         }
-                        KeyCode::KeyA => {
-                            // Load arrow test on 'A' key press
-                            info!("Loading arrow rendering test...");
-                            if let Err(e) = state.load_arrow_test() {
-                                error!("Failed to load arrow test: {}", e);
-                            } else {
-                                info!("Arrow test loaded successfully!");
-                                needs_redraw = true;
-                            }
-                        },
-                        _ => {}
                     }
                 }
+
+                // Always pass keyboard events to interaction system for shortcuts
+                state.handle_keyboard_input(&event);
+                needs_redraw = true; // Keyboard interaction may need redraw
             },
             _ => {}
         }
@@ -389,7 +420,7 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(target_arch = "wasm32")]
     {
         console_error_panic_hook::set_once();
-        console_log::init_with_level(log::Level::Info).unwrap_throw();
+        console_log::init_with_level(log::Level::Debug).unwrap_throw();
         log::info!("Starting WGPU application.");
         let (sender_wasm, receiver_wasm) = flume::unbounded();
         WASM_READY_FLUME_CHANNEL.set((sender_wasm, receiver_wasm))

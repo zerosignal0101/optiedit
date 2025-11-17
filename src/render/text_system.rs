@@ -12,6 +12,7 @@ use crate::camera::Camera;
 /// Text label instance data for each network element
 #[derive(Debug, Clone)]
 pub struct TextLabel {
+    pub element_id: String,
     pub element_name: String,
     pub world_position: Vec2,
     pub node_type: NodeType,
@@ -110,6 +111,7 @@ impl TopologyTextSystem {
             let radius = size.0.max(size.1) / 2.0;
 
             let text_label = TextLabel {
+                element_id: element.element_id.clone(),
                 element_name: element.name.clone(),
                 world_position: Vec2::new(element.metadata.location.x, element.metadata.location.y),
                 node_type,
@@ -283,6 +285,19 @@ impl TopologyTextSystem {
 
     pub fn trim_atlas(&mut self) {
         self.glyphon_atlas.trim();
+    }
+
+    /// Update text label positions for specific nodes (called during node dragging)
+    pub fn update_node_label_positions(&mut self, node_positions: &[(String, Vec2)]) {
+        for (node_id, new_position) in node_positions {
+            // Find the text label for this node and update its position
+            for text_label in &mut self.text_labels {
+                if text_label.element_id == *node_id {
+                    text_label.world_position = *new_position;
+                    break; // Found the matching label, move to next node
+                }
+            }
+        }
     }
 
     /// Check if camera state has changed significantly to require text buffer updates

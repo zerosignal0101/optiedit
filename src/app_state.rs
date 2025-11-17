@@ -13,7 +13,14 @@ use wgpu::util::DeviceExt;
 use crate::camera::Camera;
 use crate::scene::renderer::TopologyRenderer;
 use crate::scene::network::FullTopologyData;
+use crate::scene::element::ElementData;
+use crate::scene::connection::ConnectionData;
 use crate::config::init_config;
+use crate::interaction::{InteractionManager, ElementType};
+use crate::interaction::mouse_handler::MouseHandler;
+use crate::interaction::keyboard_handler::KeyboardHandler;
+use crate::interaction::selection::{SelectionState, SelectionMode};
+use crate::interaction::drag_drop::DragDropHandler;
 
 
 pub struct State {
@@ -32,8 +39,19 @@ pub struct State {
     // Topology renderer (now includes text system)
     pub topology_renderer: TopologyRenderer,
 
+    // Interaction System
+    pub interaction_manager: InteractionManager,
+    pub mouse_handler: MouseHandler,
+    pub keyboard_handler: KeyboardHandler,
+    pub selection_state: SelectionState,
+    pub drag_drop_handler: DragDropHandler,
+
+    // Legacy mouse state (will be migrated to interaction_manager)
     pub mouse_current_pos_screen: Vec2,
     pub is_mouse_left_pressed: bool,
+
+    // Drag state for smooth movement
+    pub last_drag_world_pos: Option<Vec2>,
 
     pub last_frame_instant: instant::Instant,
     pub frame_count_in_second: u32,
@@ -128,19 +146,32 @@ impl State {
 
         // Load sample topology directly for text performance testing
         debug!("Loading sample topology for text performance testing...");
-        let sample_json = include_str!("../assets/data/pan_europe_network.json");
+        let sample_json = include_str!("../assets/data/example_test_network.json");
         let topology: FullTopologyData = serde_json::from_str(sample_json).expect("Failed to parse sample topology");
         topology_renderer.load_topology(topology, &device);
 
         // Start with empty topology
         debug!("Starting topology renderer...");
 
-        Ok( Self {
+        // Initialize interaction system
+        let interaction_manager = InteractionManager::new();
+        let mouse_handler = MouseHandler::new();
+        let keyboard_handler = KeyboardHandler::new();
+        let selection_state = SelectionState::new();
+        let drag_drop_handler = DragDropHandler::new();
+
+        Ok(Self {
             surface, device, queue, config, is_surface_configured: false,
             camera, camera_needs_update: true,
             depth_texture,
             topology_renderer,
+            interaction_manager,
+            mouse_handler,
+            keyboard_handler,
+            selection_state,
+            drag_drop_handler,
             mouse_current_pos_screen: Vec2::ZERO, is_mouse_left_pressed: false,
+            last_drag_world_pos: None,
             last_frame_instant: Instant::now(), frame_count_in_second: 0, current_fps: 0,
         })
     }
@@ -200,5 +231,243 @@ impl State {
         }
 
         needs_redraw
+    }
+
+    // Interaction system methods
+    pub fn handle_mouse_input(&mut self, button: winit::event::MouseButton, state: winit::event::ElementState) -> Vec<crate::interaction::mouse_handler::MouseEvent> {
+        debug!("APP_STATE: handle_mouse_input called with button={:?}, state={:?}", button, state);
+        let screen_pos = self.mouse_current_pos_screen;
+        let world_pos = self.camera.screen_to_world(screen_pos);
+
+        // Update interaction manager
+        self.interaction_manager.update_mouse_position(screen_pos, world_pos);
+
+        // Get current topology data for hit testing
+        let elements = self.get_current_elements();
+        let connections = self.get_current_connections();
+
+        // Update interaction manager state first
+        self.interaction_manager.handle_mouse_input(button, state.is_pressed());
+
+        // Handle mouse input through mouse handler
+        let events = self.mouse_handler.handle_mouse_input(
+            button,
+            state,
+            &mut self.interaction_manager,
+            &self.camera,
+            &elements,
+            &connections,
+        );
+
+        // Process mouse events for selection
+        let selection_changes = crate::interaction::mouse_handler::MouseHandler::process_mouse_events(
+            &events,
+            &mut self.selection_state,
+            &mut self.interaction_manager,
+        );
+
+        // Handle selection changes
+        self.process_selection_changes(selection_changes);
+
+        // Handle drag start
+        if button == winit::event::MouseButton::Left && state == winit::event::ElementState::Pressed {
+            if self.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
+                log::info!("Drag started with {} elements", self.interaction_manager.dragged_elements.len());
+            }
+        }
+
+        events
+    }
+
+    pub fn handle_mouse_move(&mut self, screen_pos: Vec2) -> Vec<crate::interaction::mouse_handler::MouseEvent> {
+        debug!("APP_STATE: handle_mouse_move called at ({:.1}, {:.1})", screen_pos.x, screen_pos.y);
+        let world_pos = self.camera.screen_to_world(screen_pos);
+
+        // Update interaction manager
+        self.interaction_manager.update_mouse_position(screen_pos, world_pos);
+
+        // Get current topology data for hit testing
+        let elements = self.get_current_elements();
+        let connections = self.get_current_connections();
+
+        // Handle mouse move through mouse handler
+        let events = self.mouse_handler.handle_mouse_move(
+            &mut self.interaction_manager,
+            &self.camera,
+            &elements,
+            &connections,
+        );
+
+        // Handle dragging - update node positions
+        if self.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
+            // Calculate drag delta from last position to current position
+            if let Some(last_world_pos) = self.last_drag_world_pos {
+                let drag_delta = world_pos - last_world_pos;
+
+                if drag_delta.length() > 0.1 { // Only update if there's meaningful movement
+                    log::debug!("Node drag delta: ({:.1}, {:.1})", drag_delta.x, drag_delta.y);
+
+                    // Collect dragged node IDs to avoid borrow conflict
+                    let dragged_nodes: Vec<String> = self.interaction_manager.dragged_elements.iter().cloned().collect();
+                    for node_id in dragged_nodes {
+                        // Get current node position and apply incremental delta
+                        if let Some(current_pos) = self.topology_renderer.get_node_position_by_id(&node_id) {
+                            let new_pos = current_pos + drag_delta;
+                            self.update_node_position(&node_id, new_pos);
+
+                            // Update connections for this node
+                            self.topology_renderer.update_connections_for_node(&node_id);
+                        }
+                    }
+                    // Update GPU buffers to reflect position changes
+                    self.topology_renderer.update_gpu_buffers(&self.queue);
+                }
+            }
+
+            // Store current position for next frame
+            self.last_drag_world_pos = Some(world_pos);
+        } else {
+            // Reset last drag position when not dragging
+            self.last_drag_world_pos = None;
+        }
+
+        events
+    }
+
+    pub fn handle_keyboard_input(&mut self, key: &winit::event::KeyEvent) {
+        // Update keyboard state in interaction manager
+        self.interaction_manager.handle_keyboard_input(key);
+
+        // Handle keyboard shortcuts
+        if let Some(action) = self.keyboard_handler.handle_key_input(
+            key.clone(),
+            &self.selection_state,
+            self.interaction_manager.is_ctrl_pressed,
+            self.interaction_manager.is_shift_pressed,
+        ) {
+            if let Some((selection_changes, commands)) = crate::interaction::keyboard_handler::KeyboardHandler::execute_shortcut_action(
+                &action,
+                &mut self.selection_state,
+            ) {
+                // Process selection changes
+                self.process_selection_changes(selection_changes);
+
+                // Process commands
+                for command in commands {
+                    self.process_command(command);
+                }
+            }
+        }
+    }
+
+    fn process_selection_changes(&mut self, changes: Vec<crate::interaction::selection::SelectionChange>) {
+        for change in changes {
+            match change {
+                crate::interaction::selection::SelectionChange::NodeSelected(node_id) => {
+                    log::info!("Node selected: {}", node_id);
+                    self.update_node_visual_state(&node_id, crate::config::NodeState::Selected);
+                    #[cfg(target_arch = "wasm32")]
+                    crate::call_js_node_selected_callback(node_id);
+                }
+                crate::interaction::selection::SelectionChange::NodeDeselected(node_id) => {
+                    log::info!("Node deselected: {}", node_id);
+                    self.update_node_visual_state(&node_id, crate::config::NodeState::Normal);
+                }
+                crate::interaction::selection::SelectionChange::ConnectionSelected(conn_id) => {
+                    log::info!("Connection selected: {}", conn_id);
+                }
+                crate::interaction::selection::SelectionChange::ConnectionDeselected(conn_id) => {
+                    log::info!("Connection deselected: {}", conn_id);
+                }
+                crate::interaction::selection::SelectionChange::AllCleared => {
+                    log::info!("Selection cleared");
+                    self.clear_all_visual_selection();
+                }
+                crate::interaction::selection::SelectionChange::MultipleSelection(ids) => {
+                    log::info!("Multiple selection: {:?}", ids);
+                    for id in ids {
+                        self.update_node_visual_state(&id, crate::config::NodeState::Selected);
+                        #[cfg(target_arch = "wasm32")]
+                        crate::call_js_node_selected_callback(id);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn get_current_elements(&self) -> Vec<ElementData> {
+        // Extract elements from topology renderer
+        if let Some(topology) = self.topology_renderer.get_topology() {
+            topology.elements.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn get_current_connections(&self) -> Vec<ConnectionData> {
+        // Extract connections from topology renderer
+        if let Some(topology) = self.topology_renderer.get_topology() {
+            topology.connections.clone()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn update_node_visual_state(&mut self, node_id: &str, state: crate::config::NodeState) {
+        // Find the node index by element_id
+        if let Some(topology) = self.topology_renderer.get_topology() {
+            for (index, element) in topology.elements.iter().enumerate() {
+                if element.element_id == node_id {
+                    self.topology_renderer.set_node_state(index, state);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn clear_all_visual_selection(&mut self) {
+        self.topology_renderer.clear_selection();
+    }
+
+    fn update_node_position(&mut self, node_id: &str, new_world_pos: glam::Vec2) {
+        // Update the node vertex data in the renderer directly
+        // Find the node by element_id and update its position
+        self.topology_renderer.update_node_position_by_id(node_id, new_world_pos.x, new_world_pos.y);
+    }
+
+    pub fn update_hover_visual_feedback(&mut self) {
+        // Collect topology data first to avoid borrow conflicts
+        let topology_data = if let Some(topology) = self.topology_renderer.get_topology() {
+            Some(topology.clone())
+        } else {
+            None
+        };
+
+        if let Some(topology) = topology_data {
+            let hovered_node_id = self.interaction_manager.hovered_element
+                .as_ref()
+                .and_then(|el| match el {
+                    crate::interaction::ElementType::Node(id) => Some(id.clone()),
+                    _ => None,
+                });
+
+            for (index, element) in topology.elements.iter().enumerate() {
+                let is_hovered = hovered_node_id.as_ref()
+                    .map(|id| id == &element.element_id)
+                    .unwrap_or(false);
+
+                let is_selected = self.selection_state.is_node_selected(&element.element_id);
+
+                let state = if is_selected {
+                    crate::config::NodeState::Selected
+                } else if is_hovered {
+                    crate::config::NodeState::Hover
+                } else {
+                    crate::config::NodeState::Normal
+                };
+
+                self.topology_renderer.set_node_state(index, state);
+            }
+        }
     }
 }

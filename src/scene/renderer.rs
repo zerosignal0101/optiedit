@@ -2,6 +2,7 @@
 // This module handles the rendering of network topology elements
 
 use log::{debug, warn};
+use glam::Vec2;
 use crate::render::pipelines::{TopologyRenderPipelines, Uniforms};
 use crate::render::vertex_types::{NodeVertex, ConnectionVertex, ArrowInstance, ArrowVertex};
 use crate::render::text_system::TopologyTextSystem;
@@ -11,6 +12,7 @@ use crate::scene::element::ElementData;
 use crate::scene::arrow_positioning::calculate_arrow_positions;
 use bevy_color::ColorToComponents;
 use wgpu::*;
+use std::collections::HashMap;
 
 pub struct TopologyRenderer {
     pipelines: TopologyRenderPipelines,
@@ -142,6 +144,9 @@ impl TopologyRenderer {
     }
 
     fn generate_arrows(&mut self, topology: &FullTopologyData) {
+        // Clear existing arrows before regenerating to prevent accumulation
+        self.arrows.clear();
+
         // Create element lookup map
         let mut element_map = std::collections::HashMap::new();
         for element in &topology.elements {
@@ -655,20 +660,67 @@ impl TopologyRenderer {
         self.topology_data.as_ref()
     }
 
-    pub fn get_node_at_position(&self, world_x: f32, world_y: f32) -> Option<usize> {
-        for (i, node) in self.nodes.iter().enumerate() {
-            let dx = world_x - node.position[0];
-            let dy = world_y - node.position[1];
+    pub fn get_topology_mut(&mut self) -> Option<&mut FullTopologyData> {
+        self.topology_data.as_mut()
+    }
 
-            let node_type = NodeType::try_from(node.node_type).unwrap_or(NodeType::RamanFiber);
-            let (width, height) = ColorTheme::get_node_size(node_type);
-
-            // Check if point is within node bounds
-            if dx.abs() <= width * 0.5 && dy.abs() <= height * 0.5 {
-                return Some(i);
+    /// Get node position by ID, returns None if not found
+    pub fn get_node_position_by_id(&self, node_id: &str) -> Option<glam::Vec2> {
+        if let Some(topology) = &self.topology_data {
+            for element in &topology.elements {
+                if element.element_id == node_id {
+                    return Some(glam::Vec2::new(element.metadata.location.x, element.metadata.location.y));
+                }
             }
         }
         None
+    }
+
+    pub fn update_node_position_by_id(&mut self, node_id: &str, new_x: f32, new_y: f32) {
+        // Update topology data if available
+        if let Some(topology) = &mut self.topology_data {
+            for element in &mut topology.elements {
+                if element.element_id == node_id {
+                    element.metadata.location.x = new_x;
+                    element.metadata.location.y = new_y;
+                    break;
+                }
+            }
+        }
+
+        // Update renderer node vertex data
+        if let Some(topology) = &self.topology_data {
+            for (index, element) in topology.elements.iter().enumerate() {
+                if element.element_id == node_id {
+                    if let Some(node) = self.nodes.get_mut(index) {
+                        node.position[0] = new_x;
+                        node.position[1] = new_y;
+                    }
+                    break;
+                }
+            }
+        }
+
+        // Update connections that involve this node
+        self.update_connections_for_node(node_id);
+    }
+
+  
+    pub fn update_gpu_buffers(&mut self, queue: &wgpu::Queue) {
+        // Update node vertex buffer
+        if !self.nodes.is_empty() {
+            queue.write_buffer(&self.pipelines.node_instance_buffer, 0, bytemuck::cast_slice(&self.nodes));
+        }
+
+        // Update connection vertex buffer
+        if !self.connections.is_empty() {
+            queue.write_buffer(&self.pipelines.connection_instance_buffer, 0, bytemuck::cast_slice(&self.connections));
+        }
+
+        // Update arrow vertex buffer
+        if !self.arrows.is_empty() {
+            queue.write_buffer(&self.pipelines.arrow_vertex_buffer, 0, bytemuck::cast_slice(&self.arrows));
+        }
     }
 
     pub fn set_node_state(&mut self, node_index: usize, state: NodeState) {
@@ -691,12 +743,69 @@ impl TopologyRenderer {
         }
     }
 
+    /// Update connections after a node position change
+    pub fn update_connections_for_node(&mut self, node_id: &str) {
+        log::debug!("Updating connections for node: {}", node_id);
+
+        // Create node position lookup from current node vertices
+        let mut node_positions: HashMap<String, glam::Vec2> = HashMap::new();
+        if let Some(topology) = &self.topology_data {
+            for (index, element) in topology.elements.iter().enumerate() {
+                if let Some(node_vertex) = self.nodes.get(index) {
+                    node_positions.insert(
+                        element.element_id.clone(),
+                        glam::Vec2::new(node_vertex.position[0], node_vertex.position[1])
+                    );
+                }
+            }
+        }
+
+        // Find connections that involve the moved node and update them
+        let mut affected_connections = Vec::new();
+        if let Some(topology) = &self.topology_data {
+            for (index, connection_vertex) in self.connections.iter_mut().enumerate() {
+                if let Some(conn_data) = topology.connections.get(index) {
+                    if conn_data.from_node == node_id || conn_data.to_node == node_id {
+                        let from_pos = node_positions.get(&conn_data.from_node)
+                            .copied().unwrap_or(glam::Vec2::ZERO);
+                        let to_pos = node_positions.get(&conn_data.to_node)
+                            .copied().unwrap_or(glam::Vec2::ZERO);
+
+                        // Update vertex positions
+                        connection_vertex.start_pos = [from_pos.x, from_pos.y];
+                        connection_vertex.end_pos = [to_pos.x, to_pos.y];
+
+                        affected_connections.push((index, conn_data.clone()));
+                    }
+                }
+            }
+        }
+
+        // For now, regenerate all arrows to ensure correctness and avoid buffer overflow
+        // The generate_arrows method now clears arrows before regenerating them
+        if let Some(topology) = self.topology_data.clone() {
+            self.generate_arrows(&topology);
+        }
+
+        // Update text label positions for the moved node
+        let moved_node_positions = vec![(node_id.to_string(), node_positions.get(node_id).copied().unwrap_or(glam::Vec2::ZERO))];
+        self.update_text_positions_for_nodes(&moved_node_positions);
+
+        log::debug!("Updated {} connections, regenerated all arrows, and updated text positions",
+                   self.connections.len());
+    }
+
     pub fn update_text_resolution(&mut self, width: u32, height: u32, queue: &Queue) {
         self.text_system.update_resolution(width, height, queue);
     }
 
     pub fn trim_text_atlas(&mut self) {
         self.text_system.trim_atlas();
+    }
+
+    /// Update text label positions for specific nodes (called during node dragging)
+    pub fn update_text_positions_for_nodes(&mut self, node_positions: &[(String, Vec2)]) {
+        self.text_system.update_node_label_positions(node_positions);
     }
 }
 

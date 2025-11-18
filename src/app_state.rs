@@ -299,14 +299,31 @@ impl State {
             &connections,
         );
 
+        // Process mouse events (including DragStart to populate dragged_elements)
+        let selection_changes = crate::interaction::mouse_handler::MouseHandler::process_mouse_events(
+            &events,
+            &mut self.selection_state,
+            &mut self.interaction_manager,
+            &mut self.mouse_handler,
+        );
+
+        // Handle selection changes
+        self.process_selection_changes(selection_changes);
+
         // Handle dragging - update node positions
         if self.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
+            // Initialize last_drag_world_pos if this is the start of dragging
+            if self.last_drag_world_pos.is_none() {
+                self.last_drag_world_pos = Some(world_pos);
+                debug!("Initialized drag position at ({:.1}, {:.1})", world_pos.x, world_pos.y);
+            }
+
             // Calculate drag delta from last position to current position
             if let Some(last_world_pos) = self.last_drag_world_pos {
                 let drag_delta = world_pos - last_world_pos;
 
-                if drag_delta.length() > 0.1 { // Only update if there's meaningful movement
-                    // log::debug!("Node drag delta: ({:.1}, {:.1})", drag_delta.x, drag_delta.y);
+                if drag_delta.length() > 1.0 { // OPTIMIZED: Increased threshold to reduce update frequency
+                    debug!("Node drag delta: ({:.1}, {:.1}), dragging {} nodes", drag_delta.x, drag_delta.y, self.interaction_manager.dragged_elements.len());
 
                     // Collect dragged node IDs to avoid borrow conflict
                     let dragged_nodes: Vec<String> = self.interaction_manager.dragged_elements.iter().cloned().collect();
@@ -320,15 +337,15 @@ impl State {
                             self.topology_renderer.update_connections_for_node(&node_id);
                         }
                     }
-                    // Update GPU buffers to reflect position changes
-                    self.topology_renderer.update_gpu_buffers(&self.queue);
+                    // Update GPU buffers to reflect position changes (OPTIMIZED: use local updates for dragging)
+                    self.topology_renderer.update_dirty_arrow_buffers(&self.queue);
+
+                    // Store current position for next frame
+                    self.last_drag_world_pos = Some(world_pos);
                 }
             }
-
-            // Store current position for next frame
-            self.last_drag_world_pos = Some(world_pos);
         } else {
-            // Reset last drag position when not dragging
+            // Reset drag position when not in dragging mode
             self.last_drag_world_pos = None;
         }
 
@@ -348,7 +365,7 @@ impl State {
             if let Some(last_world_pos) = self.last_drag_world_pos {
                 let drag_delta = world_pos - last_world_pos;
 
-                if drag_delta.length() > 0.1 { // Only update if there's meaningful movement
+                if drag_delta.length() > 1.0 { // OPTIMIZED: Increased threshold to reduce update frequency
                     // Collect dragged node IDs to avoid borrow conflict
                     let dragged_nodes: Vec<String> = self.interaction_manager.dragged_elements.iter().cloned().collect();
                     for node_id in dragged_nodes {
@@ -361,8 +378,8 @@ impl State {
                             self.topology_renderer.update_connections_for_node(&node_id);
                         }
                     }
-                    // Update GPU buffers to reflect position changes
-                    self.topology_renderer.update_gpu_buffers(&self.queue);
+                    // Update GPU buffers to reflect position changes (OPTIMIZED: use local updates)
+                    self.topology_renderer.update_dirty_arrow_buffers(&self.queue);
                 }
             }
 

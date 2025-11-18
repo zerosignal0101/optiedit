@@ -869,8 +869,8 @@ impl TopologyRenderer {
             }
         }
 
-        // Update connections that involve this node
-        self.update_connections_for_node(node_id);
+        // NOTE: Connections will be updated by the calling code to avoid duplicate updates
+        // This prevents the double update that was causing performance issues
     }
 
   
@@ -933,33 +933,48 @@ impl TopologyRenderer {
         }
     }
 
-    /// Update connections after a node position change (OPTIMIZED VERSION)
+    /// Update connections after a node position change (HIGHLY OPTIMIZED VERSION)
     pub fn update_connections_for_node(&mut self, node_id: &str) {
-        log::debug!("Updating connections for node: {}", node_id);
+        // Skip expensive debug logging for better performance
+        // log::debug!("Updating connections for node: {}", node_id);
 
-        // Create node position lookup from current node vertices
-        let mut node_positions: HashMap<String, glam::Vec2> = HashMap::new();
+        // Get the moved node position efficiently using existing method
+        let moved_node_pos = self.get_node_position_by_id(node_id)
+            .unwrap_or(glam::Vec2::ZERO);
+
+        // Pre-collect all node positions to avoid borrow conflicts
+        let mut node_positions = HashMap::new();
         if let Some(topology) = &self.topology_data {
             for (index, element) in topology.elements.iter().enumerate() {
-                if let Some(node_vertex) = self.nodes.get(index) {
+                if let Some(node) = self.nodes.get(index) {
                     node_positions.insert(
                         element.element_id.clone(),
-                        glam::Vec2::new(node_vertex.position[0], node_vertex.position[1])
+                        glam::Vec2::new(node.position[0], node.position[1])
                     );
                 }
             }
         }
 
-        // Find connections that involve the moved node and update them
+        // Find and update only connections that involve the moved node
         let mut affected_connection_ids = Vec::new();
         if let Some(topology) = &self.topology_data {
             for (index, connection_vertex) in self.connections.iter_mut().enumerate() {
                 if let Some(conn_data) = topology.connections.get(index) {
                     if conn_data.from_node == node_id || conn_data.to_node == node_id {
-                        let from_pos = node_positions.get(&conn_data.from_node)
-                            .copied().unwrap_or(glam::Vec2::ZERO);
-                        let to_pos = node_positions.get(&conn_data.to_node)
-                            .copied().unwrap_or(glam::Vec2::ZERO);
+                        // Get positions from pre-built hashmap
+                        let from_pos = if conn_data.from_node == node_id {
+                            moved_node_pos
+                        } else {
+                            node_positions.get(&conn_data.from_node)
+                                .copied().unwrap_or(glam::Vec2::ZERO)
+                        };
+
+                        let to_pos = if conn_data.to_node == node_id {
+                            moved_node_pos
+                        } else {
+                            node_positions.get(&conn_data.to_node)
+                                .copied().unwrap_or(glam::Vec2::ZERO)
+                        };
 
                         // Update vertex positions
                         connection_vertex.start_pos = [from_pos.x, from_pos.y];
@@ -971,23 +986,24 @@ impl TopologyRenderer {
             }
         }
 
-        // OPTIMIZED: Only regenerate arrows for affected connections
+        // OPTIMIZED: Only regenerate arrows for affected connections (batch operation)
         if !affected_connection_ids.is_empty() {
-            // Mark connections as dirty first
+            // Batch mark connections as dirty
             self.arrow_index_map.mark_dirty_batch(&affected_connection_ids);
 
-            // Clone topology for the mutable borrow
+            // Clone topology for the mutable borrow (only when needed)
             if let Some(topology) = self.topology_data.clone() {
                 self.regenerate_arrows_for_connections(&topology, &affected_connection_ids);
             }
+
+            // Update text position for the moved node only
+            let moved_node_positions = vec![(node_id.to_string(), moved_node_pos)];
+            self.update_text_positions_for_nodes(&moved_node_positions);
         }
 
-        // Update text label positions for the moved node
-        let moved_node_positions = vec![(node_id.to_string(), node_positions.get(node_id).copied().unwrap_or(glam::Vec2::ZERO))];
-        self.update_text_positions_for_nodes(&moved_node_positions);
-
-        log::debug!("Updated {} connections, optimized arrow regeneration for {} connections, and updated text positions",
-                   self.connections.len(), affected_connection_ids.len());
+        // Reduce logging frequency for better performance
+        // log::debug!("Updated positions for {} connections, arrow regeneration for {} connections",
+        //            affected_connection_ids.len(), affected_connection_ids.len());
     }
 
     pub fn update_text_resolution(&mut self, width: u32, height: u32, queue: &Queue) {

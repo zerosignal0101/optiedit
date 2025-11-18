@@ -13,6 +13,7 @@ use winit::{
 
 use crate::scene::element::ElementData;
 use crate::scene::connection::{ConnectionData, InteractionConnectionData};
+use crate::camera::Camera;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InteractionMode {
@@ -59,6 +60,10 @@ pub struct InteractionManager {
     // Dragging
     pub drag_start_position: Vec2,
     pub dragged_elements: HashSet<String>,
+
+    // Camera control for canvas dragging
+    pub canvas_drag_start: Option<Vec2>,
+    pub camera_start_transform: Option<(glam::Vec2, f32)>, // (position, zoom)
 }
 
 impl InteractionManager {
@@ -86,6 +91,10 @@ impl InteractionManager {
             // Dragging
             drag_start_position: Vec2::ZERO,
             dragged_elements: HashSet::new(),
+
+            // Camera control for canvas dragging
+            canvas_drag_start: None,
+            camera_start_transform: None,
         }
     }
 
@@ -227,14 +236,18 @@ impl InteractionManager {
                     debug!("INTERACTION MANAGER: Left button PRESSED, checking hovered element: {:?}", self.hovered_element);
                     // Check what we're hovering over
                     match &self.hovered_element {
-                        Some(ElementType::Node(node_id)) if !self.is_ctrl_pressed => {
-                            log::info!("Starting drag: node {} at ({:.1}, {:.1})", node_id, self.mouse_position_world.x, self.mouse_position_world.y);
-                            // Start dragging only nodes, not connections
-                            self.mode = InteractionMode::Dragging;
-                            self.dragged_elements.insert(node_id.clone());
+                        Some(ElementType::Node(node_id)) => {
+                            // Record potential drag start, but don't set dragging mode yet
+                            // Let MouseHandler determine if this becomes a drag or just a click
+                            log::info!("Potential drag start on node: {} at ({:.1}, {:.1})", node_id, self.mouse_position_world.x, self.mouse_position_world.y);
                             self.drag_start_position = self.mouse_position_world;
+
+                            // Don't set dragging mode here - let MouseHandler handle drag detection
+                            // The mode will be set in MouseHandler when actual drag is detected
+                            // Allow drag to start regardless of Ctrl state - DragStart handler will manage selection
+                            debug!("INTERACTION MANAGER: Preparing for potential drag on node {} (ctrl: {})", node_id, self.is_ctrl_pressed);
                         }
-                        Some(ElementType::Connection(_)) | Some(ElementType::Node(_)) | Some(ElementType::Empty) => {
+                        Some(ElementType::Connection(_)) | Some(ElementType::Empty) => {
                             debug!("INTERACTION MANAGER: Not a draggable node, ctrl_pressed: {}", self.is_ctrl_pressed);
                             // Don't start dragging for connections or nodes when Ctrl is pressed
                             // These will be handled by the selection system
@@ -326,5 +339,53 @@ impl InteractionManager {
         } else {
             None
         }
+    }
+
+    // Canvas dragging control methods
+    pub fn start_canvas_drag(&mut self, screen_pos: Vec2, camera: &Camera) {
+        self.canvas_drag_start = Some(screen_pos);
+        self.camera_start_transform = Some((camera.position, camera.zoom));
+        debug!("Canvas drag started at screen ({:.1}, {:.1}), camera at ({:.1}, {:.1}) zoom {:.2}",
+            screen_pos.x, screen_pos.y, camera.position.x, camera.position.y, camera.zoom);
+    }
+
+    pub fn update_canvas_drag(&mut self, screen_pos: Vec2, camera: &mut Camera) {
+        if let (Some(start_screen_pos), Some((start_camera_pos, _start_zoom))) =
+            (self.canvas_drag_start, self.camera_start_transform) {
+
+            // Calculate screen movement delta (how much the mouse moved)
+            let screen_delta = start_screen_pos - screen_pos;
+
+            // Use the same calculation as the original Camera::pan method
+            // Calculate world units per pixel based on camera's current view
+            let world_visible_width = (2.0 / camera.zoom) * camera.aspect_ratio;
+            let world_visible_height = 2.0 / camera.zoom;
+
+            let world_units_per_pixel_x = world_visible_width / camera.viewport_size.x;
+            let world_units_per_pixel_y = world_visible_height / camera.viewport_size.y;
+
+            // Convert screen delta to world delta
+            let world_delta_x = screen_delta.x * world_units_per_pixel_x;
+            let world_delta_y = screen_delta.y * world_units_per_pixel_y;
+
+            // Update camera position using correct logic
+            // When mouse moves right (positive screen_delta.x), camera should move right (positive world_delta_x)
+            // When mouse moves down (positive screen_delta.y), camera should move down (negative world_delta.y due to coordinate system)
+            camera.position.x = start_camera_pos.x + world_delta_x;
+            camera.position.y = start_camera_pos.y - world_delta_y;
+
+            debug!("Canvas drag: screen delta ({:.1}, {:.1}), zoom {:.2}, world delta ({:.1}, {:.1}), new camera pos ({:.1}, {:.1})",
+                screen_delta.x, screen_delta.y, camera.zoom, world_delta_x, world_delta_y, camera.position.x, camera.position.y);
+        }
+    }
+
+    pub fn end_canvas_drag(&mut self) {
+        self.canvas_drag_start = None;
+        self.camera_start_transform = None;
+        debug!("Canvas drag ended");
+    }
+
+    pub fn is_canvas_dragging(&self) -> bool {
+        self.canvas_drag_start.is_some()
     }
 }

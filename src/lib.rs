@@ -347,43 +347,19 @@ impl ApplicationHandler<UserCommand> for App {
                         screen_pos.x, screen_pos.y, state.is_mouse_left_pressed, state.interaction_manager.mode);
                 }
 
-                if should_skip_hover {
-                    // Only handle dragging/camera panning, skip hover detection
-                    if state.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
-                        // Node dragging - update positions without hover testing
-                        let events = state.handle_mouse_move_no_hover(screen_pos);
-                        debug!("Dragging elements - skipped hover detection for performance");
-                    } else {
-                        // Camera panning - update camera position without hover testing
+                // Unified mouse handling - the interaction system now handles both node and canvas dragging
+                let events = state.handle_mouse_move(screen_pos);
 
-                        // First, update mouse handler drag detection BEFORE camera pan
-                        // This ensures drag distance is calculated correctly before camera changes
-                        let world_pos = state.camera.screen_to_world(screen_pos);
-                        state.interaction_manager.update_mouse_position(screen_pos, world_pos);
+                // Handle canvas dragging through interaction manager
+                if state.interaction_manager.is_canvas_dragging() {
+                    state.interaction_manager.update_canvas_drag(screen_pos, &mut state.camera);
+                    state.camera_needs_update = true;
+                    debug!("Canvas dragging - camera updated through interaction system");
+                }
 
-                        // Call mouse_handler.handle_mouse_move to update drag detection state
-                        let topology = state.topology_renderer.get_topology();
-                        if let Some(topology) = topology {
-                            let _pan_events = state.mouse_handler.handle_mouse_move(
-                                &mut state.interaction_manager,
-                                &state.camera,
-                                &topology.elements,
-                                &topology.connections,
-                            );
-                        }
-
-                        // Then update camera position
-                        state.camera.pan(screen_pos);
-                        state.camera_needs_update = true;
-
-                        debug!("Camera panning - skipped hover detection for performance");
-                    }
-                } else {
-                    // Normal operation with full hover detection
-                    let events = state.handle_mouse_move(screen_pos);
-                    // Update hover visual feedback
+                // Update hover visual feedback if not dragging
+                if !state.mouse_handler.is_dragging() && !state.interaction_manager.is_canvas_dragging() {
                     state.update_hover_visual_feedback();
-                    debug!("Normal operation - full hover detection enabled");
                 }
 
                 needs_redraw = true; // Always need redraw for cursor movement

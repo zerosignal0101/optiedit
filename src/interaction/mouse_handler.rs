@@ -61,6 +61,11 @@ impl MouseHandler {
         }
     }
 
+    /// Check if currently in a drag operation
+    pub fn is_dragging(&self) -> bool {
+        self.drag_started
+    }
+
     pub fn handle_mouse_input(
         &mut self,
         button: MouseButton,
@@ -111,20 +116,14 @@ impl MouseHandler {
                         });
                     }
 
-                    // Start dragging if not in box selection mode
+                    // Prepare for potential dragging but don't start yet
+                    // Actual drag detection happens in handle_mouse_move
                     if interaction_manager.mode != super::InteractionMode::BoxSelection {
-                        events.push(MouseEvent {
-                            action: MouseAction::DragStart,
-                            position_screen: interaction_manager.mouse_position_screen,
-                            position_world: mouse_world_pos,
-                            element_type: Some(hit_result.element_type.clone()),
-                            timestamp: now,
-                        });
-
+                        // Store drag start position for later drag detection
                         interaction_manager.drag_start_position = mouse_world_pos;
-                        if let ElementType::Node(node_id) = &hit_result.element_type {
-                            interaction_manager.dragged_elements.insert(node_id.clone());
-                        }
+
+                        // Don't generate DragStart event here - wait for actual drag detection
+                        debug!("Preparing potential drag on {:?}", hit_result.element_type);
                     }
                 } else {
                     // Click on empty space - could start box selection or canvas drag
@@ -149,6 +148,12 @@ impl MouseHandler {
 
             (MouseButton::Left, ElementState::Released) => {
                 let mouse_world_pos = camera.screen_to_world(interaction_manager.mouse_position_screen);
+
+                // End canvas dragging if it was active
+                if interaction_manager.is_canvas_dragging() {
+                    interaction_manager.end_canvas_drag();
+                    debug!("Canvas drag ended on mouse release");
+                }
 
                 // For DragEnd, use None for empty space clicks to ensure proper event processing
                 let drag_end_element_type = if let Some(element) = &self.last_click_element {
@@ -291,7 +296,13 @@ impl MouseHandler {
 
         interaction_manager.hovered_element = current_hovered;
 
-        // Emit dragging event if actively dragging
+        // Handle canvas dragging if active
+        if interaction_manager.is_canvas_dragging() {
+            debug!("Canvas dragging detected, camera will be updated");
+            // Note: Camera will be updated in the main loop via interaction_manager.update_canvas_drag
+        }
+
+        // Emit dragging event if actively dragging nodes
         if interaction_manager.mode == super::InteractionMode::Dragging && !interaction_manager.dragged_elements.is_empty() {
             debug!("Dragging {} elements", interaction_manager.dragged_elements.len());
             events.push(MouseEvent {
@@ -319,6 +330,26 @@ impl MouseHandler {
                 // Consider this as drag starting, don't clear selection on mouse release
                 debug!("Drag started with distance: {:.1}", drag_distance);
                 self.drag_started = true;
+
+                if let Some(ElementType::Node(node_id)) = &interaction_manager.hovered_element {
+                    // Node dragging - set dragging mode and generate DragStart event
+                    interaction_manager.mode = super::InteractionMode::Dragging;
+
+                    events.push(MouseEvent {
+                        action: MouseAction::DragStart,
+                        position_screen: interaction_manager.mouse_position_screen,
+                        position_world: mouse_world_pos,
+                        element_type: interaction_manager.hovered_element.clone(),
+                        timestamp: now,
+                    });
+
+                    // Don't add nodes to dragged_elements here - let DragStart event handler manage it
+                    debug!("Node drag started for {} - DragStart event generated", node_id);
+                } else {
+                    // Canvas dragging - start canvas drag mode
+                    debug!("Canvas drag detected, starting canvas drag");
+                    interaction_manager.start_canvas_drag(interaction_manager.mouse_position_screen, camera);
+                }
             }
         }
 
@@ -348,36 +379,52 @@ impl MouseHandler {
         for event in events {
             match event.action {
                 MouseAction::Click => {
-                    // Skip click handling if this was part of a drag operation
-                    // This prevents clearing selection after dragging nodes or canvas
-                    if mouse_handler.drag_started {
-                        debug!("Skipping click event processing due to drag operation");
+                    // Skip click handling if this was part of a node drag operation
+                    // Canvas drags should still process clicks to clear selection
+                    if mouse_handler.drag_started && interaction_manager.mode == super::InteractionMode::Dragging {
+                        debug!("Skipping click event processing due to node drag operation");
                         continue;
                     }
 
-                    let selection_mode = if interaction_manager.is_ctrl_pressed {
-                        SelectionMode::Additive
-                    } else {
-                        SelectionMode::Single
-                    };
-
-                    if let Some(element_type) = &event.element_type {
-                        match element_type {
-                            ElementType::Node(node_id) => {
-                                let node_changes = selection_state.select_node(node_id.clone(), selection_mode);
+                    // Handle node clicks with Ctrl support for multi-selection
+                    if let Some(ElementType::Node(node_id)) = &event.element_type {
+                        if interaction_manager.is_ctrl_pressed {
+                            // Ctrl+click: toggle selection state of this node
+                            let node_changes = selection_state.select_node(node_id.clone(), SelectionMode::Additive);
+                            changes.extend(node_changes);
+                            debug!("Node {} selection toggled with Ctrl+click (Ctrl: {})", node_id, interaction_manager.is_ctrl_pressed);
+                        } else {
+                            // Normal click: only select this node if it wasn't already selected
+                            // If it's already selected, don't change anything (let potential drag operation handle it)
+                            if !selection_state.is_node_selected(node_id) {
+                                let node_changes = selection_state.select_node(node_id.clone(), SelectionMode::Single);
                                 changes.extend(node_changes);
+                                debug!("Node {} selected with Single mode (was unselected, Ctrl: {})", node_id, interaction_manager.is_ctrl_pressed);
+                            } else {
+                                debug!("Node {} was already selected, not changing selection (Ctrl: {})", node_id, interaction_manager.is_ctrl_pressed);
                             }
-                            ElementType::Connection(conn_id) => {
-                                let conn_changes = selection_state.select_connection(conn_id.clone(), selection_mode);
-                                changes.extend(conn_changes);
-                            }
-                            ElementType::Empty => {}
                         }
                     } else {
-                        // Click on empty space - only clear selection if this wasn't a drag operation
-                        if !mouse_handler.drag_started {
+                        // Process non-node clicks normally (empty space, connections)
+                        let selection_mode = if interaction_manager.is_ctrl_pressed {
+                            SelectionMode::Additive
+                        } else {
+                            SelectionMode::Single
+                        };
+
+                        // Handle empty space clicks to clear selection
+                        if event.element_type.is_none() || event.element_type.as_ref() == Some(&ElementType::Empty) {
                             let clear_changes = selection_state.clear_all();
                             changes.extend(clear_changes);
+                            debug!("Cleared all selections due to empty space click");
+                        } else if let Some(element_type) = &event.element_type {
+                            match element_type {
+                                ElementType::Connection(conn_id) => {
+                                    let conn_changes = selection_state.select_connection(conn_id.clone(), selection_mode);
+                                    changes.extend(conn_changes);
+                                }
+                                _ => {}
+                            }
                         }
                     }
 
@@ -399,6 +446,40 @@ impl MouseHandler {
 
                 MouseAction::DragStart => {
                     info!("Drag started: {:?}", event.element_type);
+
+                    // If we're starting a drag on a node, set up dragging elements
+                    if let Some(ElementType::Node(node_id)) = &event.element_type {
+                        // Clear existing dragged elements
+                        interaction_manager.dragged_elements.clear();
+
+                        // Handle selection and drag setup based on current selection state
+                        debug!("DragStart on node {}, current selection: {:?}, Ctrl: {}",
+                            node_id, selection_state.selected_nodes, interaction_manager.is_ctrl_pressed);
+
+                        if selection_state.is_node_selected(node_id) {
+                            // Node is already selected - drag all selected nodes together
+                            debug!("Node {} is already selected, adding all {} selected nodes to drag",
+                                node_id, selection_state.selected_nodes.len());
+                            for selected_node_id in &selection_state.selected_nodes.clone() {
+                                interaction_manager.dragged_elements.insert(selected_node_id.clone());
+                                debug!("Adding selected node {} to drag operation", selected_node_id);
+                            }
+                            info!("Starting multi-node drag with {} nodes (node was already selected)", interaction_manager.dragged_elements.len());
+                        } else {
+                            // Node is not selected - clear other selections and select only this node for dragging
+                            if !selection_state.selected_nodes.is_empty() {
+                                let clear_changes = selection_state.clear_all();
+                                changes.extend(clear_changes);
+                                debug!("Cleared existing selection for single-node drag");
+                            }
+
+                            let select_changes = selection_state.select_node(node_id.clone(), SelectionMode::Single);
+                            changes.extend(select_changes);
+
+                            interaction_manager.dragged_elements.insert(node_id.clone());
+                            info!("Starting single-node drag for node {} (cleared other selections)", node_id);
+                        }
+                    }
                 }
 
                 MouseAction::Dragging => {
@@ -422,6 +503,8 @@ impl MouseHandler {
             // Reset both drag tracking and screen position for next drag operation
             mouse_handler.drag_started = false;
             mouse_handler.last_screen_position = None;
+            interaction_manager.mode = super::InteractionMode::Normal;
+            debug!("Drag end completed - reset all dragging states");
         }
 
         changes

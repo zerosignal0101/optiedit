@@ -33,6 +33,9 @@ pub struct State {
     pub camera: Camera,
     pub camera_needs_update: bool,
 
+    // Application start time for correct time calculations
+    pub start_time: instant::Instant,
+
     // Depth texture
     pub depth_texture: crate::texture::Texture,
 
@@ -163,6 +166,7 @@ impl State {
         Ok(Self {
             surface, device, queue, config, is_surface_configured: false,
             camera, camera_needs_update: true,
+            start_time: Instant::now(), // Record application start time
             depth_texture,
             topology_renderer,
             interaction_manager,

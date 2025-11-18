@@ -85,7 +85,6 @@ impl Camera {
 
     /// 开始平移操作
     pub fn start_panning(&mut self, screen_pos: Vec2) {
-        log::debug!("CAMERA: start_panning called at ({:.1}, {:.1})", screen_pos.x, screen_pos.y);
         self.is_panning = true;
         self.last_mouse_pos_screen = Some(screen_pos);
     }
@@ -93,7 +92,6 @@ impl Camera {
     /// 执行平移操作
     pub fn pan(&mut self, current_screen_pos: Vec2) {
         if self.is_panning {
-            log::debug!("CAMERA: pan called, is_panning=true");
             if let Some(last_pos) = self.last_mouse_pos_screen {
                 let screen_delta = current_screen_pos - last_pos;
 
@@ -120,7 +118,6 @@ impl Camera {
 
     /// 结束平移操作
     pub fn end_panning(&mut self) {
-        log::debug!("CAMERA: end_panning called");
         self.is_panning = false;
         self.last_mouse_pos_screen = None;
     }
@@ -144,7 +141,6 @@ impl Camera {
 
     /// 直接通过世界坐标向量平移相机
     pub fn pan_by(&mut self, world_delta: Vec2) {
-        log::debug!("CAMERA: pan_by called with delta ({:.2}, {:.2})", world_delta.x, world_delta.y);
         self.position += world_delta;
     }
 

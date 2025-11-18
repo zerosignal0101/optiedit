@@ -17,6 +17,34 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
+// Calculate position along rectangle perimeter (0.0 to 1.0) for dashed animation
+// Starts from top-left corner and goes clockwise: top edge -> right edge -> bottom edge -> left edge
+fn calculate_rectangular_perimeter_progress(pos: vec2<f32>, half_size: vec2<f32>) -> f32 {
+    let perimeter = 2.0 * (half_size.x + half_size.y) * 2.0; // Total perimeter length
+    let top_length = half_size.x * 2.0;
+    let right_length = half_size.y * 2.0;
+    let bottom_length = half_size.x * 2.0;
+
+    // Normalize position to rectangle coordinates from center
+    let normalized_x = (pos.x + half_size.x) / (half_size.x * 2.0); // 0.0 (left) to 1.0 (right)
+    let normalized_y = (pos.y + half_size.y) / (half_size.y * 2.0); // 0.0 (top) to 1.0 (bottom)
+
+    // Determine which edge we're on and calculate progress
+    if (pos.y >= 0.0 && pos.x <= 0.0) {
+        // Top edge: from top-left to top-right
+        return normalized_x * 0.25;
+    } else if (pos.x >= 0.0 && pos.y <= 0.0) {
+        // Right edge: from top-right to bottom-right
+        return 0.25 + normalized_y * 0.25;
+    } else if (pos.y <= 0.0 && pos.x >= 0.0) {
+        // Bottom edge: from bottom-right to bottom-left (moving left)
+        return 0.5 + (1.0 - normalized_x) * 0.25;
+    } else {
+        // Left edge: from bottom-left to top-left (moving up)
+        return 0.75 + (1.0 - normalized_y) * 0.25;
+    }
+}
+
 // Vertex attributes for node instances
 struct NodeInstance {
     position: vec2<f32>,
@@ -125,23 +153,48 @@ fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
         color = color * 1.2;
     }
 
-    // Selected effect - dashed outline (simplified)
+    // Selected effect - dashed outline for both circles and rectangles
     if (input.state == 2u) {
         let time = uniforms.time;
-        let dash_phase = fract(time * 2.0);
+        let border_width = 4.0;
 
         if (is_circle) {
             let radius = input.size.x * 0.5;
             let dist_from_center = length(input.world_position - input.node_center);
 
-            if (dist_from_center > radius - 3.0 && dist_from_center < radius) {
-                // Create dashed effect
-                let angle = atan2(input.world_position.y - input.node_center.y,
-                                input.world_position.x - input.node_center.x);
-                let dash = fract(angle / 3.14159 * 4.0 + dash_phase);
-                if (dash > 0.5) {
-                    color = vec4<f32>(1.0, 1.0, 1.0, 1.0);
-                }
+            if (dist_from_center > radius - border_width && dist_from_center < radius) {
+                // Create a glowing white border with pulse effect
+                let pulse = 0.8 + 0.2 * sin(time * 3.0); // Gentle pulse effect
+                let glow_intensity = pulse;
+
+                color = vec4<f32>(
+                    color.r * 0.3 + glow_intensity * 0.7,  // Mix original color with white glow
+                    color.g * 0.3 + glow_intensity * 0.7,
+                    color.b * 0.3 + glow_intensity * 0.7,
+                    1.0
+                );
+            }
+        } else {
+            // Rectangular selected state - solid glowing border
+            let half_size = input.size * 0.5;
+            let rect_pos = input.world_position - input.node_center;
+            let abs_rect_pos = abs(rect_pos);
+
+            // Check if we're on the border area
+            let is_on_border = (abs_rect_pos.x > half_size.x - border_width && abs_rect_pos.x <= half_size.x) ||
+                              (abs_rect_pos.y > half_size.y - border_width && abs_rect_pos.y <= half_size.y);
+
+            if (is_on_border) {
+                // Create a glowing white border with pulse effect
+                let pulse = 0.8 + 0.2 * sin(time * 3.0); // Gentle pulse effect
+                let glow_intensity = pulse;
+
+                color = vec4<f32>(
+                    color.r * 0.3 + glow_intensity * 0.7,  // Mix original color with white glow
+                    color.g * 0.3 + glow_intensity * 0.7,
+                    color.b * 0.3 + glow_intensity * 0.7,
+                    1.0
+                );
             }
         }
     }

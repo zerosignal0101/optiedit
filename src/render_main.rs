@@ -34,7 +34,9 @@ impl State {
         let projection_matrix = self.camera.build_projection_matrix();
         let view_matrix = self.camera.build_view_matrix();
         self.topology_renderer.update_camera(projection_matrix, view_matrix);
-        self.topology_renderer.update_time(now.elapsed().as_secs_f32());
+        // Use correct time calculation from application start
+        let elapsed_since_start = now.duration_since(self.start_time).as_secs_f32();
+        self.topology_renderer.update_time(elapsed_since_start);
 
         // Update buffers
         self.topology_renderer.update_buffers(&self.queue);

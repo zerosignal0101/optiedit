@@ -284,6 +284,9 @@ impl ApplicationHandler<UserCommand> for App {
                     Err(wgpu::SurfaceError::OutOfMemory) => event_loop.exit(),
                     Err(e) => log::error!("{:?}", e),
                 }
+
+                // Always request next frame for continuous animations
+                needs_redraw = true;
             }
             WindowEvent::MouseInput { state: mouse_button_state, button, .. } => {
                 // First update hover state before handling mouse input
@@ -308,8 +311,6 @@ impl ApplicationHandler<UserCommand> for App {
                         // Check interaction manager mode AFTER processing interaction system
                         // If we're not in dragging mode, we can pan the camera
                         let should_start_panning = state.interaction_manager.mode != crate::interaction::InteractionMode::Dragging;
-                        debug!("Should start panning: {} (current mode: {:?})",
-                            should_start_panning, state.interaction_manager.mode);
 
                         if should_start_panning {
                             debug!("Starting camera PAN");

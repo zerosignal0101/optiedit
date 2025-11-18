@@ -12,7 +12,65 @@ use crate::scene::element::ElementData;
 use crate::scene::arrow_positioning::calculate_arrow_positions;
 use bevy_color::ColorToComponents;
 use wgpu::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+/// Arrow index mapping for efficient local updates
+/// Maps connection IDs to their arrow vertex ranges in the arrows vector
+#[derive(Debug, Default)]
+pub struct ArrowIndexMap {
+    /// Connection ID -> (start_vertex_index, vertex_count)
+    connection_to_arrows: HashMap<u32, (usize, usize)>,
+    /// Set of connection IDs whose arrows need to be regenerated
+    dirty_connections: HashSet<u32>,
+    /// Total number of arrow vertices currently allocated
+    total_vertex_count: usize,
+}
+
+impl ArrowIndexMap {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register arrow vertices for a connection
+    pub fn register_connection_arrows(&mut self, connection_id: u32, start_index: usize, vertex_count: usize) {
+        self.connection_to_arrows.insert(connection_id, (start_index, vertex_count));
+        self.total_vertex_count = self.total_vertex_count.max(start_index + vertex_count);
+    }
+
+    /// Mark a connection's arrows as needing regeneration
+    pub fn mark_dirty(&mut self, connection_id: u32) {
+        self.dirty_connections.insert(connection_id);
+    }
+
+    /// Mark multiple connections as dirty
+    pub fn mark_dirty_batch(&mut self, connection_ids: &[u32]) {
+        for &conn_id in connection_ids {
+            self.dirty_connections.insert(conn_id);
+        }
+    }
+
+    /// Get the vertex range for a connection
+    pub fn get_arrow_range(&self, connection_id: u32) -> Option<(usize, usize)> {
+        self.connection_to_arrows.get(&connection_id).copied()
+    }
+
+    /// Drain all dirty connections and return them
+    pub fn drain_dirty(&mut self) -> HashSet<u32> {
+        self.dirty_connections.drain().collect()
+    }
+
+    /// Clear all mappings (used for full regeneration)
+    pub fn clear(&mut self) {
+        self.connection_to_arrows.clear();
+        self.dirty_connections.clear();
+        self.total_vertex_count = 0;
+    }
+
+    /// Get all connection IDs that have arrows
+    pub fn get_all_connections(&self) -> Vec<u32> {
+        self.connection_to_arrows.keys().copied().collect()
+    }
+}
 
 pub struct TopologyRenderer {
     pipelines: TopologyRenderPipelines,
@@ -25,6 +83,8 @@ pub struct TopologyRenderer {
     text_system: TopologyTextSystem,
     node_storage_bind_group: Option<wgpu::BindGroup>,
     connection_storage_bind_group: Option<wgpu::BindGroup>,
+    /// Arrow index mapping for efficient local updates
+    arrow_index_map: ArrowIndexMap,
 }
 
 impl TopologyRenderer {
@@ -57,6 +117,7 @@ impl TopologyRenderer {
             text_system,
             node_storage_bind_group: None,
             connection_storage_bind_group: None,
+            arrow_index_map: ArrowIndexMap::new(),
         }
     }
 
@@ -144,8 +205,9 @@ impl TopologyRenderer {
     }
 
     fn generate_arrows(&mut self, topology: &FullTopologyData) {
-        // Clear existing arrows before regenerating to prevent accumulation
+        // Clear existing arrows and index mapping
         self.arrows.clear();
+        self.arrow_index_map.clear();
 
         // Create element lookup map
         let mut element_map = std::collections::HashMap::new();
@@ -164,6 +226,10 @@ impl TopologyRenderer {
 
                 // Calculate arrow positions using the arrow positioning system
                 let arrow_positions = calculate_arrow_positions(from_element, to_element, connection_type);
+
+                // Remember where this connection's arrows start
+                let start_vertex_index = self.arrows.len();
+                let mut arrow_vertex_count = 0;
 
                 // Generate arrow vertices for each position
                 for (arrow_index, arrow_pos) in arrow_positions.iter().enumerate() {
@@ -190,9 +256,111 @@ impl TopologyRenderer {
                     // Generate triangle vertices for this arrow
                     let arrow_vertices = arrow_instance.generate_vertices();
                     self.arrows.extend_from_slice(&arrow_vertices);
+                    arrow_vertex_count += arrow_vertices.len();
+                }
+
+                // Register the arrow range for this connection
+                if arrow_vertex_count > 0 {
+                    self.arrow_index_map.register_connection_arrows(
+                        connection_id as u32,
+                        start_vertex_index,
+                        arrow_vertex_count
+                    );
                 }
             }
         }
+    }
+
+    /// Regenerate arrows for specific connections only (for performance optimization)
+    fn regenerate_arrows_for_connections(&mut self, topology: &FullTopologyData, connection_ids: &[u32]) {
+        // Create element lookup map
+        let mut element_map = std::collections::HashMap::new();
+        for element in &topology.elements {
+            element_map.insert(&element.element_id, element);
+        }
+
+        for &connection_id in connection_ids {
+            if let Some(connection) = topology.connections.get(connection_id as usize) {
+                // Get the connected elements
+                if let (Some(from_element), Some(to_element)) = (
+                    element_map.get(&connection.from_node),
+                    element_map.get(&connection.to_node)
+                ) {
+                    // Determine connection type - for now, default to directed
+                    let connection_type = ConnectionType::Directed;
+
+                    // Calculate arrow positions using the arrow positioning system
+                    let arrow_positions = calculate_arrow_positions(from_element, to_element, connection_type);
+
+                    // Get the existing arrow range for this connection
+                    if let Some((start_index, old_vertex_count)) = self.arrow_index_map.get_arrow_range(connection_id) {
+                        let new_arrow_vertices = self.generate_arrow_vertices_for_connection(
+                            connection_id,
+                            &arrow_positions,
+                            connection_type
+                        );
+
+                        // Ensure we have enough space in the arrows vector
+                        let required_size = start_index + new_arrow_vertices.len();
+                        if self.arrows.len() < required_size {
+                            self.arrows.resize(required_size, ArrowVertex::new(0.0, 0.0, self.theme.connection_normal, connection_id, 1));
+                        }
+
+                        // Replace the old arrow vertices with new ones
+                        for (i, vertex) in new_arrow_vertices.iter().enumerate() {
+                            self.arrows[start_index + i] = *vertex;
+                        }
+
+                        // Update the index map if vertex count changed
+                        if new_arrow_vertices.len() != old_vertex_count {
+                            self.arrow_index_map.register_connection_arrows(
+                                connection_id,
+                                start_index,
+                                new_arrow_vertices.len()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Generate arrow vertices for a specific connection
+    fn generate_arrow_vertices_for_connection(
+        &self,
+        connection_id: u32,
+        arrow_positions: &[crate::scene::arrow_positioning::ArrowPosition],
+        connection_type: ConnectionType,
+    ) -> Vec<ArrowVertex> {
+        let mut arrow_vertices = Vec::new();
+
+        for (arrow_index, arrow_pos) in arrow_positions.iter().enumerate() {
+            let arrow_type = match connection_type {
+                ConnectionType::Directed => 1, // End arrow
+                ConnectionType::Bidirectional => {
+                    // Different types for start vs end arrows
+                    if arrow_index == 0 { 0 } else { 1 } // 0=start, 1=end
+                }
+                ConnectionType::Undirected => continue, // No arrows for undirected
+            };
+
+            let arrow_instance = ArrowInstance::new(
+                arrow_pos.tip_position.0,
+                arrow_pos.tip_position.1,
+                arrow_pos.base_position.0,
+                arrow_pos.base_position.1,
+                self.theme.connection_normal,
+                15.0, // Arrow size
+                connection_id,
+                arrow_type,
+            );
+
+            // Generate triangle vertices for this arrow
+            let vertices = arrow_instance.generate_vertices();
+            arrow_vertices.extend_from_slice(&vertices);
+        }
+
+        arrow_vertices
     }
 
     pub fn update_camera(&mut self, projection_matrix: glam::Mat4, view_matrix: glam::Mat4) {
@@ -723,6 +891,28 @@ impl TopologyRenderer {
         }
     }
 
+    /// Update only dirty arrow regions for better performance during dragging
+    pub fn update_dirty_arrow_buffers(&self, queue: &wgpu::Queue) {
+        // Get all dirty connections
+        let dirty_connections = self.arrow_index_map.dirty_connections.iter().cloned().collect::<Vec<_>>();
+
+        for connection_id in dirty_connections {
+            if let Some((start_index, vertex_count)) = self.arrow_index_map.get_arrow_range(connection_id) {
+                let offset = (start_index * std::mem::size_of::<ArrowVertex>()) as wgpu::BufferAddress;
+                let size = (vertex_count * std::mem::size_of::<ArrowVertex>()) as wgpu::BufferAddress;
+
+                // Update only this specific region of the arrow buffer
+                if start_index + vertex_count <= self.arrows.len() {
+                    queue.write_buffer(
+                        &self.pipelines.arrow_vertex_buffer,
+                        offset,
+                        bytemuck::cast_slice(&self.arrows[start_index..start_index + vertex_count])
+                    );
+                }
+            }
+        }
+    }
+
     pub fn set_node_state(&mut self, node_index: usize, state: NodeState) {
         if let Some(node) = self.nodes.get_mut(node_index) {
             if let Some(topology) = &self.topology_data {
@@ -743,7 +933,7 @@ impl TopologyRenderer {
         }
     }
 
-    /// Update connections after a node position change
+    /// Update connections after a node position change (OPTIMIZED VERSION)
     pub fn update_connections_for_node(&mut self, node_id: &str) {
         log::debug!("Updating connections for node: {}", node_id);
 
@@ -761,7 +951,7 @@ impl TopologyRenderer {
         }
 
         // Find connections that involve the moved node and update them
-        let mut affected_connections = Vec::new();
+        let mut affected_connection_ids = Vec::new();
         if let Some(topology) = &self.topology_data {
             for (index, connection_vertex) in self.connections.iter_mut().enumerate() {
                 if let Some(conn_data) = topology.connections.get(index) {
@@ -775,24 +965,29 @@ impl TopologyRenderer {
                         connection_vertex.start_pos = [from_pos.x, from_pos.y];
                         connection_vertex.end_pos = [to_pos.x, to_pos.y];
 
-                        affected_connections.push((index, conn_data.clone()));
+                        affected_connection_ids.push(index as u32);
                     }
                 }
             }
         }
 
-        // For now, regenerate all arrows to ensure correctness and avoid buffer overflow
-        // The generate_arrows method now clears arrows before regenerating them
-        if let Some(topology) = self.topology_data.clone() {
-            self.generate_arrows(&topology);
+        // OPTIMIZED: Only regenerate arrows for affected connections
+        if !affected_connection_ids.is_empty() {
+            // Mark connections as dirty first
+            self.arrow_index_map.mark_dirty_batch(&affected_connection_ids);
+
+            // Clone topology for the mutable borrow
+            if let Some(topology) = self.topology_data.clone() {
+                self.regenerate_arrows_for_connections(&topology, &affected_connection_ids);
+            }
         }
 
         // Update text label positions for the moved node
         let moved_node_positions = vec![(node_id.to_string(), node_positions.get(node_id).copied().unwrap_or(glam::Vec2::ZERO))];
         self.update_text_positions_for_nodes(&moved_node_positions);
 
-        log::debug!("Updated {} connections, regenerated all arrows, and updated text positions",
-                   self.connections.len());
+        log::debug!("Updated {} connections, optimized arrow regeneration for {} connections, and updated text positions",
+                   self.connections.len(), affected_connection_ids.len());
     }
 
     pub fn update_text_resolution(&mut self, width: u32, height: u32, queue: &Queue) {
@@ -806,6 +1001,20 @@ impl TopologyRenderer {
     /// Update text label positions for specific nodes (called during node dragging)
     pub fn update_text_positions_for_nodes(&mut self, node_positions: &[(String, Vec2)]) {
         self.text_system.update_node_label_positions(node_positions);
+    }
+
+    /// Clear dirty arrow markings (call after updating GPU buffers)
+    pub fn clear_dirty_arrow_marks(&mut self) {
+        self.arrow_index_map.drain_dirty();
+    }
+
+    /// Get arrow performance statistics
+    pub fn get_arrow_performance_stats(&self) -> (usize, usize, usize) {
+        let total_arrows = self.arrows.len() / 3; // 3 vertices per arrow
+        let total_connections = self.arrow_index_map.connection_to_arrows.len();
+        let dirty_connections = self.arrow_index_map.dirty_connections.len();
+
+        (total_arrows, total_connections, dirty_connections)
     }
 }
 

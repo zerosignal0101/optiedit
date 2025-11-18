@@ -246,6 +246,16 @@ impl State {
         let elements = self.get_current_elements();
         let connections = self.get_current_connections();
 
+        // IMPORTANT: Save dragged elements BEFORE interaction manager clears them on mouse release
+        let is_mouse_release = !state.is_pressed();
+        let dragged_elements_snapshot = if is_mouse_release {
+            log::info!("MOUSE RELEASE: Saving dragged_elements snapshot with {} elements before interaction manager clears them",
+                self.interaction_manager.dragged_elements.len());
+            Some(self.interaction_manager.dragged_elements.clone())
+        } else {
+            None
+        };
+
         // Update interaction manager state first
         self.interaction_manager.handle_mouse_input(button, state.is_pressed());
 
@@ -265,15 +275,53 @@ impl State {
             &mut self.selection_state,
             &mut self.interaction_manager,
             &mut self.mouse_handler,
+            &elements,
         );
+
+        // Check if drag ended and process node movements
+        let had_drag_end = events.iter().any(|event| matches!(event.action, crate::interaction::mouse_handler::MouseAction::DragEnd));
+
+        if had_drag_end {
+            if let Some(snapshot) = dragged_elements_snapshot {
+                log::info!("DRAG END: Processing with {} dragged elements from pre-release snapshot", snapshot.len());
+
+                if !snapshot.is_empty() {
+                    // Temporarily restore the dragged elements for processing
+                    let original_dragged = std::mem::replace(&mut self.interaction_manager.dragged_elements, snapshot);
+                    self.process_drag_end();
+
+                    // Restore the current state (which should be empty after processing)
+                    self.interaction_manager.dragged_elements = original_dragged;
+                } else {
+                    log::info!("DRAG END: No dragged elements to process - snapshot was empty");
+                }
+            } else {
+                log::info!("DRAG END: No snapshot available - this shouldn't happen on mouse release");
+            }
+        }
 
         // Handle selection changes
         self.process_selection_changes(selection_changes);
 
-        // Handle drag start
+        // Handle drag start - record initial positions
         if button == winit::event::MouseButton::Left && state == winit::event::ElementState::Pressed {
             if self.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
                 log::info!("Drag started with {} elements", self.interaction_manager.dragged_elements.len());
+
+                // 记录被拖拽节点的初始位置
+                let elements = self.get_current_elements();
+                self.interaction_manager.dragged_elements_initial_positions.clear();
+
+                for element in &elements {
+                    if self.interaction_manager.dragged_elements.contains(&element.element_id) {
+                        let initial_pos = glam::Vec2::new(element.metadata.location.x, element.metadata.location.y);
+                        self.interaction_manager.dragged_elements_initial_positions
+                            .insert(element.element_id.clone(), initial_pos);
+                    }
+                }
+
+                log::info!("Recorded initial positions for {} dragged elements",
+                    self.interaction_manager.dragged_elements_initial_positions.len());
             }
         }
 
@@ -305,6 +353,7 @@ impl State {
             &mut self.selection_state,
             &mut self.interaction_manager,
             &mut self.mouse_handler,
+            &elements,
         );
 
         // Handle selection changes
@@ -432,6 +481,12 @@ impl State {
                 crate::interaction::selection::SelectionChange::NodeDeselected(node_id) => {
                     log::info!("Node deselected: {}", node_id);
                     self.update_node_visual_state(&node_id, crate::config::NodeState::Normal);
+
+                    // 触发 WASM 回调通知节点取消选择
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        crate::call_js_node_selected_callback("".to_string()); // 空字符串表示取消选择
+                    }
                 }
                 crate::interaction::selection::SelectionChange::ConnectionSelected(conn_id) => {
                     log::info!("Connection selected: {}", conn_id);
@@ -442,13 +497,28 @@ impl State {
                 crate::interaction::selection::SelectionChange::AllCleared => {
                     log::info!("Selection cleared");
                     self.clear_all_visual_selection();
+
+                    // 触发 WASM 回调通知清空所有选择
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        crate::call_js_node_selected_callback("".to_string()); // 空字符串表示清空选择
+                    }
                 }
                 crate::interaction::selection::SelectionChange::MultipleSelection(ids) => {
                     log::info!("Multiple selection: {:?}", ids);
-                    for id in ids {
-                        self.update_node_visual_state(&id, crate::config::NodeState::Selected);
-                        #[cfg(target_arch = "wasm32")]
-                        crate::call_js_node_selected_callback(id);
+
+                    // 先更新所有节点的视觉状态
+                    for id in &ids {
+                        self.update_node_visual_state(id, crate::config::NodeState::Selected);
+                    }
+
+                    // 触发 WASM 回调通知多选状态 - 简化为只传递最后一个选中的节点
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        if !ids.is_empty() {
+                            // 只对最后一个选中的节点调用回调（简化版）
+                            crate::call_js_node_selected_callback(ids.last().unwrap().clone());
+                        }
                     }
                 }
             }
@@ -529,5 +599,85 @@ impl State {
                 self.topology_renderer.set_node_state(index, state);
             }
         }
+    }
+
+    /// 处理拖拽结束事件，收集移动的节点信息并触发回调
+    fn process_drag_end(&mut self) {
+        if self.interaction_manager.dragged_elements.is_empty() {
+            log::info!("DRAG END: No dragged elements to process");
+            return;
+        }
+
+        log::info!("DRAG END: Processing drag end for {} elements", self.interaction_manager.dragged_elements.len());
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            use crate::{call_js_nodes_moved_callback, NodeMovedData, NodesMovedBatch, Location};
+
+            // 获取当前拓扑数据
+            let current_elements = self.get_current_elements();
+            let mut moved_nodes = Vec::new();
+            let current_time = js_sys::Date::now();
+
+            log::info!("DRAG END: Current topology has {} elements", current_elements.len());
+
+            // 遍历所有被拖拽的节点
+            for node_id in &self.interaction_manager.dragged_elements {
+                // 获取初始位置
+                if let Some(initial_pos) = self.interaction_manager.dragged_elements_initial_positions.get(node_id) {
+                    // 从当前拓扑数据中找到节点的最新位置
+                    if let Some(element) = current_elements.iter().find(|e| &e.element_id == node_id) {
+                        let current_pos = glam::Vec2::new(element.metadata.location.x, element.metadata.location.y);
+
+                        // 检查位置是否真的发生了变化
+                        let distance = (current_pos - *initial_pos).length();
+
+                        log::info!("DRAG END: Node {} moved {:.2} pixels", node_id, distance);
+
+                        if distance > 0.1 { // 只有位置变化超过阈值才认为是有效移动
+                            let moved_data = NodeMovedData {
+                                node_id: node_id.clone(),
+                                new_position: Location {
+                                    x: element.metadata.location.x,
+                                    y: element.metadata.location.y,
+                                },
+                                old_position: Location {
+                                    x: initial_pos.x,
+                                    y: initial_pos.y,
+                                },
+                            };
+                            moved_nodes.push(moved_data);
+                        }
+                    } else {
+                        log::warn!("DRAG END: Could not find node {} in current topology", node_id);
+                    }
+                } else {
+                    log::warn!("DRAG END: Could not find initial position for node {}", node_id);
+                }
+            }
+
+            log::info!("DRAG END: Total moved_nodes: {}", moved_nodes.len());
+
+            if !moved_nodes.is_empty() {
+                // 创建批量移动数据
+                let batch_data = NodesMovedBatch {
+                    moved_nodes,
+                    timestamp: current_time,
+                };
+
+                log::info!("DRAG END: Sending WASM callback for {} nodes", batch_data.moved_nodes.len());
+
+                // 触发 WASM 回调
+                call_js_nodes_moved_callback(batch_data);
+            } else {
+                log::info!("DRAG END: No nodes moved significant distance, no callback sent");
+            }
+        }
+
+        // 清理拖拽状态
+        self.interaction_manager.dragged_elements.clear();
+        self.interaction_manager.dragged_elements_initial_positions.clear();
+
+        log::info!("DRAG END: Cleanup completed");
     }
 }

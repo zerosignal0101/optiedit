@@ -9,6 +9,7 @@ use winit::{
     window::Window,
 };
 use glam::Vec2;
+use serde::{Serialize, Deserialize};
 
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -53,9 +54,104 @@ static CANVAS_READY_FLUME_CHANNEL: OnceCell<(flume::Sender<()>, flume::Receiver<
 #[cfg(target_arch = "wasm32")]
 thread_local! {
     static NODE_SELECTED_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
+    static NODES_MOVED_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
+    static NODE_DELETE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
+    static NODE_CREATE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
+    static CONNECTION_DELETE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
 }
 
-// 从 Rust 触发 JS 回调的辅助函数
+
+// 节点移动数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Clone, Debug)]
+pub struct NodeMovedData {
+    pub node_id: String,
+    pub new_position: Location,
+    pub old_position: Location,
+}
+
+// 位置数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Clone, Debug)]
+pub struct Location {
+    pub x: f32,
+    pub y: f32,
+}
+
+// 节点移动批量数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Clone, Debug)]
+pub struct NodesMovedBatch {
+    pub moved_nodes: Vec<NodeMovedData>,
+    pub timestamp: f64, // 移动完成时间戳
+}
+
+// 节点删除请求数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Clone, Debug)]
+pub struct NodeDeleteRequest {
+    pub node_ids: Vec<String>, // 要删除的节点ID列表
+    pub timestamp: f64,        // 请求时间戳
+    pub request_id: String,    // 请求唯一标识
+}
+
+// 节点删除确认数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct NodeDeleteConfirmation {
+    pub request_id: String,           // 对应的请求ID
+    pub success: bool,                // 删除是否成功
+    pub deleted_node_ids: Vec<String>, // 实际删除成功的节点ID
+    pub failed_node_ids: Vec<String>, // 删除失败的节点ID
+    pub error_message: Option<String>, // 错误信息（如果失败）
+    pub timestamp: f64,               // 确认时间戳
+}
+
+// 节点创建请求数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Clone, Debug)]
+pub struct NodeCreateRequest {
+    pub position: [f32; 2],       // 节点创建位置（世界坐标）
+    pub node_type: String,        // 节点类型（如 "Transceiver", "Roadm" 等）
+    pub timestamp: f64,           // 请求时间戳
+    pub request_id: String,       // 请求唯一标识
+}
+
+// 节点创建确认数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct NodeCreateConfirmation {
+    pub request_id: String,        // 对应的请求ID
+    pub success: bool,             // 创建是否成功
+    pub created_node_id: Option<String>, // 创建成功的节点ID
+    pub node_type: Option<String>, // 创建的节点类型
+    pub position: Option<[f32; 2]>, // 实际创建位置
+    pub error_message: Option<String>, // 错误信息（如果失败）
+    pub timestamp: f64,            // 确认时间戳
+}
+
+// 连接删除请求数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Clone, Debug)]
+pub struct ConnectionDeleteRequest {
+    pub connection_ids: Vec<String>, // 要删除的连接ID列表
+    pub timestamp: f64,             // 请求时间戳
+    pub request_id: String,         // 请求唯一标识
+}
+
+// 连接删除确认数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ConnectionDeleteConfirmation {
+    pub request_id: String,              // 对应的请求ID
+    pub success: bool,                   // 删除是否成功
+    pub deleted_connection_ids: Vec<String>, // 实际删除成功的连接ID
+    pub failed_connection_ids: Vec<String>, // 删除失败的连接ID
+    pub error_message: Option<String>,   // 错误信息（如果失败）
+    pub timestamp: f64,                  // 确认时间戳
+}
+
+// 从 Rust 触发 JS 回调的辅助函数 - 增强版本
 #[cfg(target_arch = "wasm32")]
 pub fn call_js_node_selected_callback(node_id: String) {
     NODE_SELECTED_CALLBACK.with(|callback_cell| {
@@ -66,6 +162,84 @@ pub fn call_js_node_selected_callback(node_id: String) {
             }
         } else {
             log::warn!("WASM: Node selected 回调尚未注册。");
+        }
+    });
+}
+
+
+// 节点移动回调函数
+#[cfg(target_arch = "wasm32")]
+pub fn call_js_nodes_moved_callback(moved_batch: NodesMovedBatch) {
+    NODES_MOVED_CALLBACK.with(|callback_cell| {
+        if let Some(js_function) = callback_cell.borrow().as_ref() {
+            // 将节点移动数据转换为 JsValue
+            let js_value = match serde_wasm_bindgen::to_value(&moved_batch) {
+                Ok(val) => val,
+                Err(e) => {
+                    log::error!("WASM: 节点移动数据序列化失败: {:?}", e);
+                    return;
+                }
+            };
+
+            if let Err(e) = js_function.call1(&JsValue::NULL, &js_value) {
+                log::error!("WASM: 调用 nodes moved 回调失败: {:?}", e);
+            } else {
+                log::info!("WASM: 成功发送节点移动回调，移动了 {} 个节点", moved_batch.moved_nodes.len());
+            }
+        } else {
+            log::warn!("WASM: Nodes moved 回调尚未注册。");
+        }
+    });
+}
+
+// 节点删除请求回调函数
+#[cfg(target_arch = "wasm32")]
+pub fn call_js_node_delete_request_callback(delete_request: NodeDeleteRequest) {
+    NODE_DELETE_REQUEST_CALLBACK.with(|callback_cell| {
+        if let Some(js_function) = callback_cell.borrow().as_ref() {
+            // 将删除请求数据转换为 JsValue
+            let js_value = match serde_wasm_bindgen::to_value(&delete_request) {
+                Ok(val) => val,
+                Err(e) => {
+                    log::error!("WASM: 节点删除请求数据序列化失败: {:?}", e);
+                    return;
+                }
+            };
+
+            if let Err(e) = js_function.call1(&JsValue::NULL, &js_value) {
+                log::error!("WASM: 调用 node delete request 回调失败: {:?}", e);
+            } else {
+                log::info!("WASM: 成功发送节点删除请求回调，请求删除 {} 个节点，请求ID: {}",
+                    delete_request.node_ids.len(), delete_request.request_id);
+            }
+        } else {
+            log::warn!("WASM: Node delete request 回调尚未注册。");
+        }
+    });
+}
+
+// 连接删除请求回调函数
+#[cfg(target_arch = "wasm32")]
+pub fn call_js_connection_delete_request_callback(delete_request: ConnectionDeleteRequest) {
+    CONNECTION_DELETE_REQUEST_CALLBACK.with(|callback_cell| {
+        if let Some(js_function) = callback_cell.borrow().as_ref() {
+            // 将连接删除请求数据转换为 JsValue
+            let js_value = match serde_wasm_bindgen::to_value(&delete_request) {
+                Ok(val) => val,
+                Err(e) => {
+                    log::error!("WASM: 连接删除请求数据序列化失败: {:?}", e);
+                    return;
+                }
+            };
+
+            if let Err(e) = js_function.call1(&JsValue::NULL, &js_value) {
+                log::error!("WASM: 调用 connection delete request 回调失败: {:?}", e);
+            } else {
+                log::info!("WASM: 成功发送连接删除请求回调，请求删除 {} 个连接，请求ID: {}",
+                    delete_request.connection_ids.len(), delete_request.request_id);
+            }
+        } else {
+            log::warn!("WASM: Connection delete request 回调尚未注册。");
         }
     });
 }
@@ -504,7 +678,7 @@ impl WasmApi {
         Ok(())
     }
 
-    // Function to register the JavaScript callback from Vue
+    // Function to register the JavaScript callback from Vue (original simple version)
     // Uses thread_local! storage for simpler, more efficient WASM code
     #[wasm_bindgen(js_name = registerNodeSelectedCallback)]
     pub fn register_node_selected_callback(&self, callback: Function) -> Result<(), JsValue> {
@@ -513,6 +687,103 @@ impl WasmApi {
         });
 
         log::info!("WASM: Node selected callback registered successfully.");
+        Ok(())
+    }
+
+  
+    
+    // Register nodes moved callback
+    #[wasm_bindgen(js_name = registerNodesMovedCallback)]
+    pub fn register_nodes_moved_callback(&self, callback: Function) -> Result<(), JsValue> {
+        NODES_MOVED_CALLBACK.with(|callback_cell| {
+            *callback_cell.borrow_mut() = Some(callback);
+        });
+
+        log::info!("WASM: Nodes moved callback registered successfully.");
+        Ok(())
+    }
+
+    // Register node delete request callback
+    #[wasm_bindgen(js_name = registerNodeDeleteRequestCallback)]
+    pub fn register_node_delete_request_callback(&self, callback: Function) -> Result<(), JsValue> {
+        NODE_DELETE_REQUEST_CALLBACK.with(|callback_cell| {
+            *callback_cell.borrow_mut() = Some(callback);
+        });
+
+        log::info!("WASM: Node delete request callback registered successfully.");
+        Ok(())
+    }
+
+    // Handle delete confirmation from Vue (simulating backend response)
+    #[wasm_bindgen(js_name = confirmNodeDeletion)]
+    pub fn confirm_node_deletion(&self, confirmation: JsValue) -> Result<(), JsValue> {
+        // 将 JsValue 转换为 NodeDeleteConfirmation
+        let delete_confirmation: NodeDeleteConfirmation = match serde_wasm_bindgen::from_value(confirmation) {
+            Ok(conf) => conf,
+            Err(e) => {
+                return Err(JsValue::from_str(&format!("Failed to parse delete confirmation: {:?}", e)));
+            }
+        };
+
+        // 记录请求ID用于日志
+        let request_id_for_log = delete_confirmation.request_id.clone();
+
+        // 发送删除确认命令到应用状态
+        let command = UserCommand::ConfirmNodeDeletion {
+            request_id: delete_confirmation.request_id,
+            success: delete_confirmation.success,
+            deleted_node_ids: delete_confirmation.deleted_node_ids,
+            failed_node_ids: delete_confirmation.failed_node_ids,
+            error_message: delete_confirmation.error_message,
+        };
+
+        if self.proxy.send_event(command).is_err() {
+            return Err(JsValue::from_str("Failed to send ConfirmNodeDeletion command."));
+        }
+
+        log::info!("WASM: Node deletion confirmation processed for request {}", request_id_for_log);
+        Ok(())
+    }
+
+    // Register connection delete request callback
+    #[wasm_bindgen(js_name = registerConnectionDeleteRequestCallback)]
+    pub fn register_connection_delete_request_callback(&self, callback: Function) -> Result<(), JsValue> {
+        CONNECTION_DELETE_REQUEST_CALLBACK.with(|callback_cell| {
+            *callback_cell.borrow_mut() = Some(callback);
+        });
+
+        log::info!("WASM: Connection delete request callback registered successfully.");
+        Ok(())
+    }
+
+    // Handle connection delete confirmation from Vue (simulating backend response)
+    #[wasm_bindgen(js_name = confirmConnectionDeletion)]
+    pub fn confirm_connection_deletion(&self, confirmation: JsValue) -> Result<(), JsValue> {
+        // 将 JsValue 转换为 ConnectionDeleteConfirmation
+        let delete_confirmation: ConnectionDeleteConfirmation = match serde_wasm_bindgen::from_value(confirmation) {
+            Ok(conf) => conf,
+            Err(e) => {
+                return Err(JsValue::from_str(&format!("Failed to parse connection delete confirmation: {:?}", e)));
+            }
+        };
+
+        // 记录请求ID用于日志
+        let request_id_for_log = delete_confirmation.request_id.clone();
+
+        // 发送连接删除确认命令到应用状态
+        let command = UserCommand::ConfirmConnectionDeletion {
+            request_id: delete_confirmation.request_id,
+            success: delete_confirmation.success,
+            deleted_connection_ids: delete_confirmation.deleted_connection_ids,
+            failed_connection_ids: delete_confirmation.failed_connection_ids,
+            error_message: delete_confirmation.error_message,
+        };
+
+        if self.proxy.send_event(command).is_err() {
+            return Err(JsValue::from_str("Failed to send ConfirmConnectionDeletion command."));
+        }
+
+        log::info!("WASM: Connection deletion confirmation processed for request {}", request_id_for_log);
         Ok(())
     }
 }

@@ -372,6 +372,7 @@ impl MouseHandler {
         selection_state: &mut SelectionState,
         interaction_manager: &mut InteractionManager,
         mouse_handler: &mut MouseHandler,
+        elements: &[ElementData],
     ) -> Vec<SelectionChange> {
         let mut changes = Vec::new();
         let mut had_drag_end = false;
@@ -449,8 +450,9 @@ impl MouseHandler {
 
                     // If we're starting a drag on a node, set up dragging elements
                     if let Some(ElementType::Node(node_id)) = &event.element_type {
-                        // Clear existing dragged elements
+                        // Clear existing dragged elements and their initial positions
                         interaction_manager.dragged_elements.clear();
+                        interaction_manager.dragged_elements_initial_positions.clear();
 
                         // Handle selection and drag setup based on current selection state
                         debug!("DragStart on node {}, current selection: {:?}, Ctrl: {}",
@@ -462,6 +464,17 @@ impl MouseHandler {
                                 node_id, selection_state.selected_nodes.len());
                             for selected_node_id in &selection_state.selected_nodes.clone() {
                                 interaction_manager.dragged_elements.insert(selected_node_id.clone());
+
+                                // Record initial position for this selected node
+                                if let Some(element) = elements.iter().find(|e| &e.element_id == selected_node_id) {
+                                    let initial_pos = glam::Vec2::new(element.metadata.location.x, element.metadata.location.y);
+                                    interaction_manager.dragged_elements_initial_positions.insert(selected_node_id.clone(), initial_pos);
+                                    debug!("Recorded initial position ({:.1}, {:.1}) for selected node {}",
+                                        initial_pos.x, initial_pos.y, selected_node_id);
+                                } else {
+                                    log::warn!("Could not find element for selected node {}", selected_node_id);
+                                }
+
                                 debug!("Adding selected node {} to drag operation", selected_node_id);
                             }
                             info!("Starting multi-node drag with {} nodes (node was already selected)", interaction_manager.dragged_elements.len());
@@ -477,6 +490,17 @@ impl MouseHandler {
                             changes.extend(select_changes);
 
                             interaction_manager.dragged_elements.insert(node_id.clone());
+
+                            // Record initial position for this single node
+                            if let Some(element) = elements.iter().find(|e| &e.element_id == node_id) {
+                                let initial_pos = glam::Vec2::new(element.metadata.location.x, element.metadata.location.y);
+                                interaction_manager.dragged_elements_initial_positions.insert(node_id.clone(), initial_pos);
+                                debug!("Recorded initial position ({:.1}, {:.1}) for single node {}",
+                                    initial_pos.x, initial_pos.y, node_id);
+                            } else {
+                                log::warn!("Could not find element for single node {}", node_id);
+                            }
+
                             info!("Starting single-node drag for node {} (cleared other selections)", node_id);
                         }
                     }
@@ -488,6 +512,7 @@ impl MouseHandler {
 
                 MouseAction::DragEnd => {
                     info!("Drag ended: {:?}", event.element_type);
+                    info!("DRAG END: dragged_elements count before reset: {}", interaction_manager.dragged_elements.len());
                     had_drag_end = true;
                 }
 
@@ -500,10 +525,13 @@ impl MouseHandler {
 
         // Reset drag tracking state after processing all events
         if had_drag_end {
+            // Note: process_drag_end needs topology data, which will be handled in app_state.rs
             // Reset both drag tracking and screen position for next drag operation
+            info!("DRAG END: About to reset dragged_elements. Current count: {}", interaction_manager.dragged_elements.len());
             mouse_handler.drag_started = false;
             mouse_handler.last_screen_position = None;
             interaction_manager.mode = super::InteractionMode::Normal;
+            info!("DRAG END: Reset dragged_elements. New count: {}", interaction_manager.dragged_elements.len());
             debug!("Drag end completed - reset all dragging states");
         }
 

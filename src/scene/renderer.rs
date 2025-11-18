@@ -3,6 +3,7 @@
 
 use log::{debug, warn};
 use glam::Vec2;
+use crate::camera::Camera;
 use crate::render::pipelines::{TopologyRenderPipelines, Uniforms};
 use crate::render::vertex_types::{NodeVertex, ConnectionVertex, ArrowInstance, ArrowVertex};
 use crate::render::text_system::TopologyTextSystem;
@@ -869,9 +870,14 @@ impl TopologyRenderer {
             }
         }
 
-        // NOTE: Connections will be updated by the calling code to avoid duplicate updates
-        // This prevents the double update that was causing performance issues
+        // Update text label position for this node
+        let new_position = glam::Vec2::new(new_x, new_y);
+        let moved_node_positions = vec![(node_id.to_string(), new_position)];
+        self.update_text_positions_for_nodes(&moved_node_positions);
     }
+
+    // NOTE: Connections will be updated by the calling code to avoid duplicate updates
+    // This prevents the double update that was causing performance issues
 
   
     pub fn update_gpu_buffers(&mut self, queue: &wgpu::Queue) {
@@ -1033,6 +1039,12 @@ impl TopologyRenderer {
     /// Update text label positions for specific nodes (called during node dragging)
     pub fn update_text_positions_for_nodes(&mut self, node_positions: &[(String, Vec2)]) {
         self.text_system.update_node_label_positions(node_positions);
+    }
+
+    /// Force update all text font sizes after topology changes
+    /// Call this after loading new topology to prevent text size flickering
+    pub fn force_update_text_font_sizes(&mut self, camera: &Camera) {
+        self.text_system.force_update_all_font_sizes(camera);
     }
 
     /// Clear dirty arrow markings (call after updating GPU buffers)

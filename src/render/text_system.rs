@@ -102,6 +102,11 @@ impl TopologyTextSystem {
         self.text_labels.clear();
         self.text_buffers.clear();
 
+        // Reset camera cache to force immediate font size recalculation
+        // This prevents text labels from appearing with default size after topology changes
+        self.last_camera_zoom = 0.0; // Force update on next prepare call
+        self.last_camera_position = Vec2::ZERO;
+
         // Create text label for each element
         for element in &topology.elements {
             let node_type = ColorTheme::node_type_from_string(&element.node_type);
@@ -285,6 +290,26 @@ impl TopologyTextSystem {
 
     pub fn trim_atlas(&mut self) {
         self.glyphon_atlas.trim();
+    }
+
+    /// Force update all text buffer font sizes based on current camera zoom
+    /// Call this after topology changes to prevent text size flickering
+    pub fn force_update_all_font_sizes(&mut self, camera: &Camera) {
+        // Calculate font size based on current camera zoom
+        let target_base_font_size_world = 6.0;
+        let actual_font_size_screen = target_base_font_size_world * camera.zoom * (self.resolution.1 as f32 / 2.0);
+        let clamped_font_size = actual_font_size_screen.clamp(8.0, 24.0);
+
+        // Update all text buffers with correct font size
+        for buffer in &mut self.text_buffers {
+            let metrics = glyphon::Metrics::new(clamped_font_size, clamped_font_size * 1.2);
+            buffer.set_metrics(&mut self.glyphon_font_system, metrics);
+            buffer.shape_until_scroll(&mut self.glyphon_font_system, false);
+        }
+
+        // Update cached camera state to prevent immediate re-update
+        self.last_camera_zoom = camera.zoom;
+        self.last_camera_position = camera.position;
     }
 
     /// Update text label positions for specific nodes (called during node dragging)

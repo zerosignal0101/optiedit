@@ -112,11 +112,16 @@ impl KeyboardHandler {
         match action {
             ShortcutAction::DeleteSelected => {
                 if selection_state.has_selection() {
-                    let deleted_ids = selection_state.delete_selected();
-                    info!("Deleted {} selected elements", deleted_ids.len());
-
-                    // TODO: Send delete command to topology renderer
-                    // For now, just return the selection changes
+                    // 根据选择的内容决定删除节点还是连接
+                    if !selection_state.selected_nodes.is_empty() {
+                        // 有节点被选中，删除节点
+                        commands.push(UserCommand::RequestNodeDeletion);
+                        info!("Delete key pressed - requesting deletion of {} selected nodes", selection_state.selected_nodes.len());
+                    } else if !selection_state.selected_connections.is_empty() {
+                        // 只有连接被选中，删除连接
+                        commands.push(UserCommand::RequestConnectionDeletion);
+                        info!("Delete key pressed - requesting deletion of {} selected connections", selection_state.selected_connections.len());
+                    }
                 }
             }
 

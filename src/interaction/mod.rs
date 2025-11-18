@@ -60,6 +60,7 @@ pub struct InteractionManager {
     // Dragging
     pub drag_start_position: Vec2,
     pub dragged_elements: HashSet<String>,
+    pub dragged_elements_initial_positions: std::collections::HashMap<String, Vec2>, // 记录拖拽开始时的节点位置
 
     // Camera control for canvas dragging
     pub canvas_drag_start: Option<Vec2>,
@@ -91,6 +92,7 @@ impl InteractionManager {
             // Dragging
             drag_start_position: Vec2::ZERO,
             dragged_elements: HashSet::new(),
+            dragged_elements_initial_positions: std::collections::HashMap::new(),
 
             // Camera control for canvas dragging
             canvas_drag_start: None,

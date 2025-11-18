@@ -6,6 +6,7 @@ use crate::app_state::State;
 use crate::call_js_node_selected_callback;
 
 
+
 #[allow(unused)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum UserCommand {
@@ -44,7 +45,28 @@ pub enum UserCommand {
 
     // View commands
     PanCamera { delta: [f32; 2] },
-}
+
+    // Node deletion commands
+    RequestNodeDeletion,                          // Delete键触发删除请求
+    ConfirmNodeDeletion {
+        request_id: String,
+        success: bool,
+        deleted_node_ids: Vec<String>,
+        failed_node_ids: Vec<String>,
+        error_message: Option<String>,
+    },
+
+    // Connection deletion commands
+    RequestConnectionDeletion,                    // Delete键触发连接删除请求
+    ConfirmConnectionDeletion {
+        request_id: String,
+        success: bool,
+        deleted_connection_ids: Vec<String>,
+        failed_connection_ids: Vec<String>,
+        error_message: Option<String>,
+    },
+
+    }
 
 impl State {
     pub fn process_command(&mut self, command: UserCommand) {
@@ -91,16 +113,46 @@ impl State {
 
             UserCommand::SelectElement(element_id) => {
                 log::info!("Element selected: {}", element_id);
+
+                // 更新选择状态
+                let _changes = self.selection_state.select_node(
+                    element_id.clone(),
+                    crate::interaction::selection::SelectionMode::Single
+                );
+
                 #[cfg(target_arch = "wasm32")]
-                call_js_node_selected_callback(element_id);
+                {
+                    // 调用简化的节点选择回调
+                    call_js_node_selected_callback(element_id.clone());
+                }
             }
 
             UserCommand::DeselectElement(element_id) => {
                 log::info!("Element deselected: {}", element_id);
+
+                // 从选择状态中移除元素
+                if self.selection_state.is_node_selected(&element_id) {
+                    self.selection_state.selected_nodes.remove(&element_id);
+
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        // 调用取消选择回调，传递空值表示取消选择
+                        call_js_node_selected_callback("".to_string());
+                    }
+                }
             }
 
             UserCommand::ClearSelection => {
                 log::info!("Selection cleared");
+
+                // 清空所有选择
+                let _changes = self.selection_state.clear_all();
+
+                #[cfg(target_arch = "wasm32")]
+                {
+                    // 调用清空选择回调，传递空值表示清空选择
+                    call_js_node_selected_callback("".to_string());
+                }
             }
 
             UserCommand::ZoomIn => {
@@ -160,6 +212,287 @@ impl State {
             UserCommand::Save => {
                 log::info!("Save requested");
                 // TODO: Implement save
+            }
+
+            // Node deletion commands
+            UserCommand::RequestNodeDeletion => {
+                log::info!("Delete key pressed - requesting node deletion");
+
+                // 获取当前选中的节点
+                let selected_nodes: Vec<String> = self.selection_state.selected_nodes.iter().cloned().collect();
+
+                if selected_nodes.is_empty() {
+                    log::info!("No nodes selected for deletion");
+                    // TODO: 可能需要显示用户提示
+                    return;
+                }
+
+                log::info!("Requesting deletion of {} selected nodes: {:?}", selected_nodes.len(), selected_nodes);
+
+                // 生成唯一的请求ID
+                #[cfg(target_arch = "wasm32")]
+                let request_id = if cfg!(target_arch = "wasm32") {
+                    format!("delete_{}_{}", js_sys::Date::now() as u64, selected_nodes.len())
+                } else {
+                    format!("delete{}_{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis(),
+                        selected_nodes.len()
+                    )
+                };
+
+                // 创建删除请求
+                #[cfg(target_arch = "wasm32")]
+                {
+                    use crate::{NodeDeleteRequest, call_js_node_delete_request_callback};
+
+                    let delete_request = NodeDeleteRequest {
+                        node_ids: selected_nodes.clone(),
+                        timestamp: js_sys::Date::now(),
+                        request_id: request_id.clone(),
+                    };
+
+                    // 调用 JS 回调通知 Vue 删除请求
+                    call_js_node_delete_request_callback(delete_request);
+                }
+
+                // 将删除请求保存到状态中，等待确认
+                // TODO: 添加删除请求状态管理
+            }
+
+            UserCommand::ConfirmNodeDeletion {
+                request_id,
+                success,
+                deleted_node_ids,
+                failed_node_ids,
+                error_message
+            } => {
+                log::info!("Received node deletion confirmation for request {}: success={}",
+                    request_id, success);
+
+                if success {
+                    log::info!("Successfully deleted {} nodes: {:?}",
+                        deleted_node_ids.len(), deleted_node_ids);
+
+                    // 从拓扑数据中删除节点
+                    if let Some(topology) = self.topology_renderer.get_topology_mut() {
+                        // 记录删除前的连接数量
+                        let initial_connection_count = topology.connections.len();
+
+                        // 从连接列表中删除相关的连接
+                        let deleted_connections: Vec<String> = topology.connections.iter()
+                            .filter(|connection| {
+                                deleted_node_ids.contains(&connection.from_node) ||
+                                deleted_node_ids.contains(&connection.to_node)
+                            })
+                            .map(|connection| connection.connection_id.clone())
+                            .collect();
+
+                        // 从节点列表中删除
+                        topology.elements.retain(|element| !deleted_node_ids.contains(&element.element_id));
+
+                        // 从连接列表中删除相关的连接
+                        topology.connections.retain(|connection| {
+                            !deleted_node_ids.contains(&connection.from_node) &&
+                            !deleted_node_ids.contains(&connection.to_node)
+                        });
+
+                        let final_connection_count = topology.connections.len();
+                        let deleted_count = deleted_connections.len();
+
+                        if deleted_count > 0 {
+                            log::info!("自动删除了 {} 个相关连接: {:?}", deleted_count, deleted_connections);
+                        }
+
+                        // 创建拓扑数据的克隆以重新加载
+                        let updated_topology = topology.clone();
+
+                        // 重新加载拓扑到渲染器
+                        self.topology_renderer.load_topology(updated_topology, &self.device);
+                        self.topology_renderer.update_gpu_buffers(&self.queue);
+
+                        // 立即更新文本标签字体大小，防止删除后文本大小闪烁
+                        self.topology_renderer.force_update_text_font_sizes(&self.camera);
+
+                        log::info!("拓扑更新完成: 节点 {} -> 连接 {} -> {}",
+                            initial_connection_count, final_connection_count,
+                            if deleted_count > 0 { format!("(删除了 {} 个连接)", deleted_count) } else { "无连接删除".to_string() });
+                    }
+
+                    // 从选择状态中移除已删除的节点
+                    for node_id in &deleted_node_ids {
+                        self.selection_state.selected_nodes.remove(node_id);
+                    }
+
+                    // 触发选择变更回调
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        use crate::call_js_node_selected_callback;
+                        call_js_node_selected_callback("".to_string()); // 清空选择
+                    }
+
+                    log::info!("Node deletion completed and topology updated");
+                } else {
+                    log::warn!("Node deletion failed for request {}: {:?}", request_id, error_message);
+                    // TODO: 显示错误信息给用户
+                }
+            }
+
+            // Connection deletion commands
+            UserCommand::RequestConnectionDeletion => {
+                log::info!("Delete key pressed - requesting connection deletion");
+
+                // 获取当前选中的连接
+                let selected_connections: Vec<String> = self.selection_state.selected_connections.iter().cloned().collect();
+
+                if selected_connections.is_empty() {
+                    log::info!("No connections selected for deletion");
+                    // TODO: 可能需要显示用户提示
+                    return;
+                }
+
+                log::info!("Requesting deletion of {} selected connections: {:?}", selected_connections.len(), selected_connections);
+
+                // 将选中的连接ID转换为标准的connection_id格式
+                // 对于双向连接，需要将canonical_id转换为实际的connection_id列表
+                let mut standard_connection_ids = Vec::new();
+
+                if let Some(topology) = self.topology_renderer.get_topology() {
+                    for selected_id in &selected_connections {
+                        if selected_id.starts_with("bidirectional_") {
+                            // 这是双向连接的canonical_id，需要找到对应的实际连接
+                            for connection in &topology.connections {
+                                let canonical_id = crate::scene::connection::InteractionConnectionData::create_canonical_id(
+                                    &connection.from_node,
+                                    &connection.to_node
+                                );
+                                if canonical_id == *selected_id {
+                                    standard_connection_ids.push(connection.connection_id.clone());
+                                }
+                            }
+                        } else {
+                            // 这是标准的connection_id，直接添加
+                            standard_connection_ids.push(selected_id.clone());
+                        }
+                    }
+                } else {
+                    // 如果无法获取拓扑数据，直接使用原始ID
+                    standard_connection_ids = selected_connections.clone();
+                }
+
+                log::info!("Converted to standard connection IDs: {:?}", standard_connection_ids);
+
+                // 生成唯一的请求ID
+                #[cfg(target_arch = "wasm32")]
+                let request_id = if cfg!(target_arch = "wasm32") {
+                    format!("conn_delete_{}_{}", js_sys::Date::now() as u64, standard_connection_ids.len())
+                } else {
+                    format!("conn_delete{}_{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_millis(),
+                        standard_connection_ids.len()
+                    )
+                };
+
+                // 创建连接删除请求
+                #[cfg(target_arch = "wasm32")]
+                {
+                    use crate::{ConnectionDeleteRequest, call_js_connection_delete_request_callback};
+
+                    let delete_request = ConnectionDeleteRequest {
+                        connection_ids: standard_connection_ids.clone(),
+                        timestamp: js_sys::Date::now(),
+                        request_id: request_id.clone(),
+                    };
+
+                    // 调用 JS 回调通知 Vue 连接删除请求
+                    call_js_connection_delete_request_callback(delete_request);
+                }
+
+                // 将删除请求保存到状态中，等待确认
+                // TODO: 添加连接删除请求状态管理
+            }
+
+            UserCommand::ConfirmConnectionDeletion {
+                request_id,
+                success,
+                deleted_connection_ids,
+                failed_connection_ids,
+                error_message
+            } => {
+                log::info!("Received connection deletion confirmation for request {}: success={}",
+                    request_id, success);
+
+                if success {
+                    log::info!("Successfully deleted {} connections: {:?}",
+                        deleted_connection_ids.len(), deleted_connection_ids);
+
+                    // 从拓扑数据中删除连接
+                    if let Some(topology) = self.topology_renderer.get_topology_mut() {
+                        // 从连接列表中删除 - 现在只需要匹配标准的 connection_id
+                        let initial_count = topology.connections.len();
+                        topology.connections.retain(|connection| !deleted_connection_ids.contains(&connection.connection_id));
+                        let final_count = topology.connections.len();
+
+                        log::info!("从拓扑中删除了 {} 个连接: {} -> {}",
+                            initial_count - final_count, initial_count, final_count);
+
+                        // 创建拓扑数据的克隆以重新加载
+                        let updated_topology = topology.clone();
+
+                        // 重新加载拓扑到渲染器
+                        self.topology_renderer.load_topology(updated_topology, &self.device);
+                        self.topology_renderer.update_gpu_buffers(&self.queue);
+
+                        // 立即更新文本标签字体大小，防止删除后文本大小闪烁
+                        self.topology_renderer.force_update_text_font_sizes(&self.camera);
+                    }
+
+                    // 从选择状态中移除已删除的连接
+                    for connection_id in &deleted_connection_ids {
+                        self.selection_state.selected_connections.remove(connection_id);
+                    }
+
+                    // 对于双向连接，还需要清除可能存在的 canonical_id 选择状态
+                    // 重新计算当前选择状态中哪些是双向连接的canonical_id，并清理它们
+                    if let Some(topology) = self.topology_renderer.get_topology() {
+                        let canonical_ids_to_remove: Vec<String> = self.selection_state.selected_connections
+                            .iter()
+                            .filter(|&selected_id| selected_id.starts_with("bidirectional_"))
+                            .filter(|canonical_id| {
+                                // 检查这个canonical_id对应的实际连接是否已被删除
+                                topology.connections.iter().any(|conn| {
+                                    let conn_canonical_id = crate::scene::connection::InteractionConnectionData::create_canonical_id(
+                                        &conn.from_node,
+                                        &conn.to_node
+                                    );
+                                    conn_canonical_id == **canonical_id && deleted_connection_ids.contains(&conn.connection_id)
+                                })
+                            })
+                            .cloned()
+                            .collect();
+
+                        for canonical_id in canonical_ids_to_remove {
+                            self.selection_state.selected_connections.remove(&canonical_id);
+                        }
+                    }
+
+                    // 触发选择变更回调
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        use crate::call_js_node_selected_callback;
+                        call_js_node_selected_callback("".to_string()); // 清空选择
+                    }
+
+                    log::info!("Connection deletion completed and topology updated");
+                } else {
+                    log::warn!("Connection deletion failed for request {}: {:?}", request_id, error_message);
+                    // TODO: 显示错误信息给用户
+                }
             }
 
             UserCommand::Open => {

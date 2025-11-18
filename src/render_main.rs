@@ -38,6 +38,9 @@ impl State {
         let elapsed_since_start = now.duration_since(self.start_time).as_secs_f32();
         self.topology_renderer.update_time(elapsed_since_start);
 
+        // Update connection vertices with current selection state
+        self.topology_renderer.update_connection_selection(&self.selection_state.selected_connections);
+
         // Update buffers
         self.topology_renderer.update_buffers(&self.queue);
 

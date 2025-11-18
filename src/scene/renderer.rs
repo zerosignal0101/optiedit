@@ -994,6 +994,22 @@ impl TopologyRenderer {
         self.text_system.update_resolution(width, height, queue);
     }
 
+    /// Update connection vertices with selection state
+    pub fn update_connection_selection(&mut self, selected_connections: &std::collections::HashSet<String>) {
+        if let Some(topology) = &self.topology_data {
+            for (index, connection_vertex) in self.connections.iter_mut().enumerate() {
+                if let Some(conn_data) = topology.connections.get(index) {
+                    // Update state based on selection: 1 for selected, 0 for normal
+                    connection_vertex.state = if selected_connections.contains(&conn_data.connection_id) {
+                        1u32
+                    } else {
+                        0u32
+                    };
+                }
+            }
+        }
+    }
+
     pub fn trim_text_atlas(&mut self) {
         self.text_system.trim_atlas();
     }

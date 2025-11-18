@@ -115,7 +115,17 @@ fn fs_connection(input: VertexOutput) -> @location(0) vec4<f32> {
 
     // State-based effects
     if (input.state == 1u) {
-        color = color * 1.3; // Brighten selected connections
+        // Enhanced selection appearance:
+        // 1. Increase brightness significantly
+        // 2. Make color more vibrant by shifting towards white
+        // 3. Add a subtle glow effect by increasing alpha slightly
+        color = color * 1.8; // Significantly brighten selected connections
+
+        // Mix with white for vibrancy (assign components individually)
+        let mixed_rgb = mix(vec3<f32>(color.r, color.g, color.b), vec3<f32>(1.0, 1.0, 1.0), 0.3);
+        color.r = mixed_rgb.r;
+        color.g = mixed_rgb.g;
+        color.b = mixed_rgb.b;
     }
 
     // 根据标志，将线性颜色转换为 sRGB 颜色

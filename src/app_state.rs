@@ -20,7 +20,6 @@ use crate::interaction::{InteractionManager, ElementType};
 use crate::interaction::mouse_handler::MouseHandler;
 use crate::interaction::keyboard_handler::KeyboardHandler;
 use crate::interaction::selection::{SelectionState, SelectionMode};
-use crate::interaction::drag_drop::DragDropHandler;
 
 
 pub struct State {
@@ -47,7 +46,6 @@ pub struct State {
     pub mouse_handler: MouseHandler,
     pub keyboard_handler: KeyboardHandler,
     pub selection_state: SelectionState,
-    pub drag_drop_handler: DragDropHandler,
 
     // Legacy mouse state (will be migrated to interaction_manager)
     pub mouse_current_pos_screen: Vec2,
@@ -161,7 +159,6 @@ impl State {
         let mouse_handler = MouseHandler::new();
         let keyboard_handler = KeyboardHandler::new();
         let selection_state = SelectionState::new();
-        let drag_drop_handler = DragDropHandler::new();
 
         Ok(Self {
             surface, device, queue, config, is_surface_configured: false,
@@ -173,7 +170,6 @@ impl State {
             mouse_handler,
             keyboard_handler,
             selection_state,
-            drag_drop_handler,
             mouse_current_pos_screen: Vec2::ZERO, is_mouse_left_pressed: false,
             last_drag_world_pos: None,
             last_frame_instant: Instant::now(), frame_count_in_second: 0, current_fps: 0,
@@ -268,6 +264,7 @@ impl State {
             &events,
             &mut self.selection_state,
             &mut self.interaction_manager,
+            &mut self.mouse_handler,
         );
 
         // Handle selection changes

@@ -39,6 +39,11 @@ pub struct MouseHandler {
     hover_threshold: std::time::Duration,
     hover_start_time: Option<Instant>,
     is_hovering: bool,
+    // Track if we're potentially starting a drag to avoid clearing selection on canvas drag
+    click_start_position: Option<Vec2>,
+    drag_started: bool,
+    // Track screen position for drag distance calculation
+    last_screen_position: Option<Vec2>,
 }
 
 impl MouseHandler {
@@ -50,6 +55,9 @@ impl MouseHandler {
             hover_threshold: std::time::Duration::from_millis(200),
             hover_start_time: None,
             is_hovering: false,
+            click_start_position: None,
+            drag_started: false,
+            last_screen_position: None,
         }
     }
 
@@ -69,8 +77,17 @@ impl MouseHandler {
             (MouseButton::Left, ElementState::Pressed) => {
                 let mouse_world_pos = camera.screen_to_world(interaction_manager.mouse_position_screen);
 
+                // Reset drag state and record click start position
+                self.click_start_position = Some(mouse_world_pos);
+                self.drag_started = false;
+                self.last_screen_position = Some(interaction_manager.mouse_position_screen);
+                debug!("Mouse pressed: click_start_position set to ({:.1}, {:.1}), screen pos ({:.1}, {:.1})",
+                    mouse_world_pos.x, mouse_world_pos.y,
+                    interaction_manager.mouse_position_screen.x, interaction_manager.mouse_position_screen.y);
+
                 // Perform hit test
-                if let Some(hit_result) = interaction_manager.hit_test(elements, connections) {
+                let hit_result = interaction_manager.hit_test(elements, connections);
+                if let Some(ref hit_result) = hit_result {
                     debug!("Mouse hit test: {:?} at {:?}", hit_result.element_type, hit_result.world_position);
 
                     // Check for double click
@@ -110,40 +127,69 @@ impl MouseHandler {
                         }
                     }
                 } else {
-                    // Click on empty space - could start box selection
+                    // Click on empty space - could start box selection or canvas drag
                     if interaction_manager.is_ctrl_pressed {
                         interaction_manager.start_box_selection(mouse_world_pos);
                     }
 
-                    events.push(MouseEvent {
-                        action: MouseAction::Click,
-                        position_screen: interaction_manager.mouse_position_screen,
-                        position_world: mouse_world_pos,
-                        element_type: None,
-                        timestamp: now,
-                    });
+                    // Don't generate Click event immediately for empty space clicks
+                    // Wait to see if this becomes a drag operation
+                    // This prevents clearing selection when user intends to drag canvas
                 }
 
                 self.last_click_time = Some(now);
-                let hit_element = interaction_manager.hit_test(elements, connections)
-                    .map(|h| h.element_type)
-                    .unwrap_or(ElementType::Empty);
+                // Use the hit result from above (line 82) instead of calling hit_test again
+                let hit_element = if let Some(ref hit_result) = hit_result {
+                    hit_result.element_type.clone()
+                } else {
+                    ElementType::Empty
+                };
                 self.last_click_element = Some(hit_element.clone());
             }
 
             (MouseButton::Left, ElementState::Released) => {
                 let mouse_world_pos = camera.screen_to_world(interaction_manager.mouse_position_screen);
 
+                // For DragEnd, use None for empty space clicks to ensure proper event processing
+                let drag_end_element_type = if let Some(element) = &self.last_click_element {
+                    match element {
+                        ElementType::Empty => None,
+                        _ => self.last_click_element.clone(),
+                    }
+                } else {
+                    None
+                };
+
                 events.push(MouseEvent {
                     action: MouseAction::DragEnd,
                     position_screen: interaction_manager.mouse_position_screen,
                     position_world: mouse_world_pos,
-                    element_type: interaction_manager.last_click_element.clone(),
+                    element_type: drag_end_element_type,
                     timestamp: now,
                 });
 
                 // Clear dragging state
                 interaction_manager.dragged_elements.clear();
+
+                // If this wasn't a drag operation and we clicked on empty space, generate a Click event now
+                if !self.drag_started {
+                    // Check if this was a click on empty space (no hit element)
+                    if self.last_click_element.is_none() ||
+                       self.last_click_element.as_ref() == Some(&ElementType::Empty) {
+                        events.push(MouseEvent {
+                            action: MouseAction::Click,
+                            position_screen: interaction_manager.mouse_position_screen,
+                            position_world: mouse_world_pos,
+                            element_type: None,
+                            timestamp: now,
+                        });
+                    }
+                }
+
+                // Don't reset drag_started immediately - let Click event processing check it first
+                // Reset click tracking state will happen after event processing
+                // self.click_start_position = None;
+                // self.drag_started = false;
             }
 
             (MouseButton::Right, ElementState::Pressed) => {
@@ -180,6 +226,8 @@ impl MouseHandler {
         // Update mouse position in world coordinates
         let mouse_world_pos = camera.screen_to_world(interaction_manager.mouse_position_screen);
         interaction_manager.update_mouse_position(interaction_manager.mouse_position_screen, mouse_world_pos);
+
+        debug!("MouseHandler::handle_mouse_move called at world pos: ({:.1}, {:.1})", mouse_world_pos.x, mouse_world_pos.y);
 
         // Update box selection if active
         if interaction_manager.mode == super::InteractionMode::BoxSelection {
@@ -255,6 +303,25 @@ impl MouseHandler {
             });
         }
 
+        // Check if we're starting a drag on canvas (empty space)
+        if let Some(start_screen_pos) = self.last_screen_position {
+            // Use screen coordinates for drag distance calculation in camera pan mode
+            // This avoids the issue where camera movement cancels out world coordinate changes
+            let drag_distance = (interaction_manager.mouse_position_screen - start_screen_pos).length();
+
+            // Only log drag distance if we haven't already started dragging and the distance is significant
+            if !self.drag_started && drag_distance > 1.0 {
+                debug!("Checking drag: distance {:.1}, threshold 8.0", drag_distance);
+            }
+
+            // Use a moderate threshold to distinguish between click and drag
+            if drag_distance > 8.0 && !self.drag_started {
+                // Consider this as drag starting, don't clear selection on mouse release
+                debug!("Drag started with distance: {:.1}", drag_distance);
+                self.drag_started = true;
+            }
+        }
+
         events
     }
 
@@ -273,12 +340,21 @@ impl MouseHandler {
         events: &[MouseEvent],
         selection_state: &mut SelectionState,
         interaction_manager: &mut InteractionManager,
+        mouse_handler: &mut MouseHandler,
     ) -> Vec<SelectionChange> {
         let mut changes = Vec::new();
+        let mut had_drag_end = false;
 
         for event in events {
             match event.action {
                 MouseAction::Click => {
+                    // Skip click handling if this was part of a drag operation
+                    // This prevents clearing selection after dragging nodes or canvas
+                    if mouse_handler.drag_started {
+                        debug!("Skipping click event processing due to drag operation");
+                        continue;
+                    }
+
                     let selection_mode = if interaction_manager.is_ctrl_pressed {
                         SelectionMode::Additive
                     } else {
@@ -298,9 +374,11 @@ impl MouseHandler {
                             ElementType::Empty => {}
                         }
                     } else {
-                        // Click on empty space - clear selection
-                        let clear_changes = selection_state.clear_all();
-                        changes.extend(clear_changes);
+                        // Click on empty space - only clear selection if this wasn't a drag operation
+                        if !mouse_handler.drag_started {
+                            let clear_changes = selection_state.clear_all();
+                            changes.extend(clear_changes);
+                        }
                     }
 
                     interaction_manager.last_click_element = event.element_type.clone();
@@ -329,6 +407,7 @@ impl MouseHandler {
 
                 MouseAction::DragEnd => {
                     info!("Drag ended: {:?}", event.element_type);
+                    had_drag_end = true;
                 }
 
                 MouseAction::RightClick => {
@@ -336,6 +415,13 @@ impl MouseHandler {
                     // TODO: Show context menu
                 }
             }
+        }
+
+        // Reset drag tracking state after processing all events
+        if had_drag_end {
+            // Reset both drag tracking and screen position for next drag operation
+            mouse_handler.drag_started = false;
+            mouse_handler.last_screen_position = None;
         }
 
         changes

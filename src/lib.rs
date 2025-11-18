@@ -355,8 +355,27 @@ impl ApplicationHandler<UserCommand> for App {
                         debug!("Dragging elements - skipped hover detection for performance");
                     } else {
                         // Camera panning - update camera position without hover testing
+
+                        // First, update mouse handler drag detection BEFORE camera pan
+                        // This ensures drag distance is calculated correctly before camera changes
+                        let world_pos = state.camera.screen_to_world(screen_pos);
+                        state.interaction_manager.update_mouse_position(screen_pos, world_pos);
+
+                        // Call mouse_handler.handle_mouse_move to update drag detection state
+                        let topology = state.topology_renderer.get_topology();
+                        if let Some(topology) = topology {
+                            let _pan_events = state.mouse_handler.handle_mouse_move(
+                                &mut state.interaction_manager,
+                                &state.camera,
+                                &topology.elements,
+                                &topology.connections,
+                            );
+                        }
+
+                        // Then update camera position
                         state.camera.pan(screen_pos);
                         state.camera_needs_update = true;
+
                         debug!("Camera panning - skipped hover detection for performance");
                     }
                 } else {
@@ -425,7 +444,7 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(target_arch = "wasm32")]
     {
         console_error_panic_hook::set_once();
-        console_log::init_with_level(log::Level::Debug).unwrap_throw();
+        console_log::init_with_level(log::Level::Info).unwrap_throw();
         log::info!("Starting WGPU application.");
         let (sender_wasm, receiver_wasm) = flume::unbounded();
         WASM_READY_FLUME_CHANNEL.set((sender_wasm, receiver_wasm))

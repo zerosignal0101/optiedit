@@ -33,7 +33,6 @@ pub struct TopologyTextSystem {
 
     // Configuration
     resolution: (u32, u32),
-    theme: ColorTheme,
 
     // Rendering state
     last_camera_zoom: f32,
@@ -80,8 +79,6 @@ impl TopologyTextSystem {
             None
         );
 
-        let theme = crate::config::get_color_theme();
-
         Self {
             glyphon_font_system,
             glyphon_viewport,
@@ -91,14 +88,12 @@ impl TopologyTextSystem {
             text_buffers: Vec::new(),
             text_labels: Vec::new(),
             resolution: (config.width, config.height),
-            theme,
             last_camera_zoom: 1.0,
             last_camera_position: Vec2::ZERO,
         }
     }
 
-    pub fn update_topology_labels(&mut self, topology: &FullTopologyData, theme: &ColorTheme) {
-        self.theme = theme.clone();
+    pub fn update_topology_labels(&mut self, topology: &FullTopologyData) {
         self.text_labels.clear();
         self.text_buffers.clear();
 
@@ -200,9 +195,9 @@ impl TopologyTextSystem {
             let screen_pos = camera.world_to_screen(label.world_position);
             let screen_radius = camera.world_radius_to_screen_pixels(label.screen_radius);
 
-            // 2. LOD culling - skip if node is too small
-            const MIN_DISPLAY_SCREEN_RADIUS: f32 = 30.0;
-            if screen_radius < MIN_DISPLAY_SCREEN_RADIUS {
+            // 2. Smart LOD culling - different thresholds for different node types
+            // Small nodes like Fiber and Fused require higher zoom to show labels
+            if !ColorTheme::should_display_label(label.node_type, screen_radius) {
                 continue;
             }
 
@@ -249,8 +244,9 @@ impl TopologyTextSystem {
             let label_left = screen_pos.x - label_offset_x - text_width;
             let label_top = screen_pos.y - text_height / 2.0; // Vertically center with node
 
-            // Get text color based on theme (cache this)
-            let text_color = match self.theme.theme {
+            // Get text color based on current theme
+            let current_theme = crate::config::get_color_theme();
+            let text_color = match current_theme.theme {
                 crate::config::Theme::Dark => glyphon::Color::rgb(230, 230, 230),
                 crate::config::Theme::Light => glyphon::Color::rgb(50, 50, 50),
             };

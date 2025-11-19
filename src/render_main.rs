@@ -1,5 +1,6 @@
 
 use instant::Instant;
+use bevy_color::ColorToComponents;
 
 use crate::app_state::State;
 
@@ -61,13 +62,22 @@ impl State {
             });
 
         {
+            // Get background color from current theme
+            let color_theme = crate::config::get_color_theme();
+            let background_rgba: [f32; 4] = bevy_color::LinearRgba::from(color_theme.background).to_f32_array();
+
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: background_rgba[0] as f64,
+                            g: background_rgba[1] as f64,
+                            b: background_rgba[2] as f64,
+                            a: background_rgba[3] as f64,
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,

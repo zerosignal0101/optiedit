@@ -944,47 +944,6 @@ impl WasmApi {
         Ok(())
     }
 
-    // Handle menu action selection from Vue (when user selects a menu item)
-    #[wasm_bindgen(js_name = handleMenuActionSelection)]
-    pub fn handle_menu_action_selection(&self, selection: JsValue) -> Result<(), JsValue> {
-        // 将 JsValue 转换为 MenuActionSelection
-        let menu_selection: MenuActionSelection = match serde_wasm_bindgen::from_value(selection) {
-            Ok(sel) => sel,
-            Err(e) => {
-                log::error!("WASM: Failed to parse menu action selection: {:?}", e);
-                return Err(JsValue::from_str(&format!("Failed to parse menu action selection: {:?}", e)));
-            }
-        };
-
-        log::info!("WASM: Received menu action selection: {}", menu_selection.action);
-
-        // TODO: 根据不同的菜单动作执行相应的操作
-        // 目前先记录日志，后续会实现具体的处理逻辑
-        match menu_selection.action.as_str() {
-            "add_node" => {
-                log::info!("WASM: Add node action selected with data: {:?}", menu_selection.action_data);
-                // TODO: 实现添加节点的逻辑
-            }
-            "delete_node" => {
-                log::info!("WASM: Delete node action selected");
-                // TODO: 实现删除节点的逻辑
-            }
-            "edit_properties" => {
-                log::info!("WASM: Edit properties action selected");
-                // TODO: 实现编辑属性的逻辑
-            }
-            "delete_connection" => {
-                log::info!("WASM: Delete connection action selected");
-                // TODO: 实现删除连接的逻辑
-            }
-            _ => {
-                log::warn!("WASM: Unknown menu action: {}", menu_selection.action);
-            }
-        }
-
-        Ok(())
-    }
-
     // 切换连接模式的外部接口 - 供 Vue 直接调用
     #[wasm_bindgen(js_name = setConnectionMode)]
     pub fn set_connection_mode(&self, enabled: bool) -> Result<(), JsValue> {
@@ -1099,6 +1058,45 @@ impl WasmApi {
 
         serde_wasm_bindgen::to_value(&result_map)
             .map_err(|e| JsValue::from_str(&format!("序列化错误: {}", e)))
+    }
+
+    // Import topology from JSON - external interface for Vue
+    #[wasm_bindgen(js_name = importTopologyFromJson)]
+    pub fn import_topology_from_json(&self, topology_json: &str) -> Result<(), JsValue> {
+        log::info!("WASM: Received topology import request, JSON length: {}", topology_json.len());
+
+        // 发送导入拓扑命令到应用状态
+        let command = UserCommand::ImportTopology {
+            topology_json: topology_json.to_string(),
+        };
+
+        if self.proxy.send_event(command).is_err() {
+            return Err(JsValue::from_str("Failed to send ImportTopology command."));
+        }
+
+        log::info!("WASM: Topology import request sent successfully");
+        Ok(())
+    }
+
+    // Set theme - external interface for Vue (0 = Light, 1 = Dark)
+    #[wasm_bindgen(js_name = setTheme)]
+    pub fn set_theme(&self, theme_value: u32) -> Result<(), JsValue> {
+        let theme = match theme_value {
+            0 => config::Theme::Light,
+            1 => config::Theme::Dark,
+            _ => config::Theme::Dark, // Default to Dark for invalid values
+        };
+
+        log::info!("WASM: Setting theme to: {:?}", theme);
+
+        let command = UserCommand::SetTheme { theme };
+
+        if self.proxy.send_event(command).is_err() {
+            return Err(JsValue::from_str("Failed to send SetTheme command."));
+        }
+
+        log::info!("WASM: Theme change request sent successfully");
+        Ok(())
     }
 }
 

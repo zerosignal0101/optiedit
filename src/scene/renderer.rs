@@ -75,7 +75,6 @@ impl ArrowIndexMap {
 
 pub struct TopologyRenderer {
     pipelines: TopologyRenderPipelines,
-    theme: ColorTheme,
     uniforms: Uniforms,
     nodes: Vec<NodeVertex>,
     connections: Vec<ConnectionVertex>,
@@ -96,9 +95,7 @@ impl TopologyRenderer {
         // Create pipelines
         let pipelines = TopologyRenderPipelines::new(device, config, &shaders);
 
-        // Create theme from global configuration
-        let theme = get_color_theme();
-
+        
         // Create uniforms
         let mut uniforms = Uniforms::new();
         uniforms.update_screen_size(config.width as f32, config.height as f32);
@@ -109,7 +106,6 @@ impl TopologyRenderer {
 
         Self {
             pipelines,
-            theme,
             uniforms,
             nodes: Vec::new(),
             connections: Vec::new(),
@@ -125,7 +121,7 @@ impl TopologyRenderer {
     pub fn load_topology(&mut self, topology: FullTopologyData, device: &Device) {
         self.topology_data = Some(topology.clone());
         self.update_vertices(&topology);
-        self.text_system.update_topology_labels(&topology, &self.theme);
+        self.text_system.update_topology_labels(&topology);
 
         // Create storage bind groups after loading topology
         self.create_storage_bind_groups(device);
@@ -162,7 +158,7 @@ impl TopologyRenderer {
                 element.metadata.location.y,
                 size.0,
                 size.1,
-                self.theme.get_node_color(node_type, NodeState::Normal),
+                get_color_theme().get_node_color(node_type, NodeState::Normal),
                 node_type as u32,
                 NodeState::Normal as u32,
                 border_width,
@@ -196,7 +192,7 @@ impl TopologyRenderer {
                 start_y,
                 end_x,
                 end_y,
-                self.theme.connection_normal,
+                get_color_theme().connection_normal,
                 8.0,  // Line width
                 0,    // Normal state
                 connection_type as u32,
@@ -248,7 +244,7 @@ impl TopologyRenderer {
                         arrow_pos.tip_position.1,
                         arrow_pos.base_position.0,
                         arrow_pos.base_position.1,
-                        self.theme.connection_normal,
+                        get_color_theme().connection_normal,
                         15.0, // Arrow size
                         connection_id as u32,
                         arrow_type,
@@ -304,7 +300,7 @@ impl TopologyRenderer {
                         // Ensure we have enough space in the arrows vector
                         let required_size = start_index + new_arrow_vertices.len();
                         if self.arrows.len() < required_size {
-                            self.arrows.resize(required_size, ArrowVertex::new(0.0, 0.0, self.theme.connection_normal, connection_id, 1));
+                            self.arrows.resize(required_size, ArrowVertex::new(0.0, 0.0, get_color_theme().connection_normal, connection_id, 1));
                         }
 
                         // Replace the old arrow vertices with new ones
@@ -350,7 +346,7 @@ impl TopologyRenderer {
                 arrow_pos.tip_position.1,
                 arrow_pos.base_position.0,
                 arrow_pos.base_position.1,
-                self.theme.connection_normal,
+                get_color_theme().connection_normal,
                 15.0, // Arrow size
                 connection_id,
                 arrow_type,
@@ -406,7 +402,7 @@ impl TopologyRenderer {
             let node_vertex = NodeVertex::new(
                 *x, *y,
                 size.0, size.1,
-                self.theme.get_node_color(*node_type_enum, NodeState::Normal),
+                get_color_theme().get_node_color(*node_type_enum, NodeState::Normal),
                 *node_type_enum as u32,
                 NodeState::Normal as u32,
                 border_width,
@@ -451,7 +447,7 @@ impl TopologyRenderer {
                     *start_y,
                     *end_x,
                     *end_y,
-                    self.theme.connection_normal,
+                    get_color_theme().connection_normal,
                     8.0,  // Line width
                     0,    // Normal state
                     *connection_type as u32,
@@ -521,7 +517,7 @@ impl TopologyRenderer {
                 *tip_y,
                 *base_x,
                 *base_y,
-                self.theme.connection_normal,
+                get_color_theme().connection_normal,
                 20.0, // Arrow size - make them bigger for visibility
                 i as u32,
                 *arrow_type,
@@ -619,7 +615,7 @@ impl TopologyRenderer {
                             arrow_pos.tip_position.1,
                             arrow_pos.base_position.0,
                             arrow_pos.base_position.1,
-                            self.theme.connection_normal,
+                            get_color_theme().connection_normal,
                             15.0, // Arrow size
                             connection_id as u32,
                             arrow_type,
@@ -924,7 +920,7 @@ impl TopologyRenderer {
             if let Some(topology) = &self.topology_data {
                 if let Some(element) = topology.elements.get(node_index) {
                     let node_type = ColorTheme::node_type_from_string(&element.node_type);
-                    let color: [f32; 4] = bevy_color::LinearRgba::from(self.theme.get_node_color(node_type, state)).to_f32_array();
+                    let color: [f32; 4] = bevy_color::LinearRgba::from(get_color_theme().get_node_color(node_type, state)).to_f32_array();
                     node.color = color;
                     node.state = state as u32;
                 }

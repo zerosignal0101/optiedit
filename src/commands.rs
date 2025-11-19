@@ -115,6 +115,16 @@ pub enum UserCommand {
         error_message: Option<String>,
     },
 
+    // Topology import commands
+    ImportTopology {
+        topology_json: String,
+    },
+
+    // Theme switch command
+    SetTheme {
+        theme: crate::config::Theme,
+    },
+
     }
 
 impl State {
@@ -760,6 +770,49 @@ impl State {
                 } else {
                     log::warn!("Connection creation failed for request {}: {:?}", request_id, error_message);
                     // TODO: 显示错误信息给用户
+                }
+            }
+
+            UserCommand::ImportTopology { topology_json } => {
+                log::info!("Importing topology from JSON");
+
+                match self.load_topology_data(&topology_json) {
+                    Ok(()) => {
+                        log::info!("Topology imported successfully!");
+                        // 清空当前选择状态
+                        self.selection_state.clear_all();
+
+                        // 触发选择变更回调，通知Vue清空选择
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            use crate::call_js_node_selected_callback;
+                            call_js_node_selected_callback("".to_string());
+                        }
+
+                        log::info!("Topology import completed and selection cleared");
+                    }
+                    Err(e) => {
+                        log::error!("Failed to import topology: {}", e);
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            // 可以通过回调通知Vue导入失败
+                            log::warn!("Topology import failed: {}", e);
+                        }
+                    }
+                }
+            }
+
+            UserCommand::SetTheme { theme } => {
+                log::info!("Setting theme to: {:?}", theme);
+
+                // 更新全局配置中的主题设置
+                crate::config::init_config(crate::config::AppConfig::with_theme(theme));
+
+                // 重新加载拓扑以应用新的主题颜色
+                if let Some(topology) = self.topology_renderer.get_topology().cloned() {
+                    self.topology_renderer.load_topology(topology, &self.device);
+                    self.topology_renderer.update_gpu_buffers(&self.queue);
+                    log::info!("Theme updated and topology reloaded with new colors");
                 }
             }
 

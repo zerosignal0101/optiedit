@@ -331,6 +331,31 @@ impl ColorTheme {
         // Special color for fiber connections
         Color::srgb(0.071, 0.573, 0.906) // cyan[60] #1192e8
     }
+
+    /// Get minimum screen radius required for text label display based on node type
+    /// Smaller nodes like Fiber and Fused require higher zoom levels to show labels
+    pub fn get_min_label_display_radius(node_type: NodeType) -> f32 {
+        match node_type {
+            // Large nodes - show labels earlier (at lower zoom)
+            NodeType::Roadm => 20.0,       // Large rectangular nodes
+            NodeType::Transceiver => 25.0, // Medium circular nodes
+
+            // Medium nodes - moderate zoom required
+            NodeType::Edfa => 50.0,        // Medium rectangular nodes
+            NodeType::RamanFiber => 50.0,  // Medium circular nodes
+
+            // Small nodes - require high zoom to show labels
+            NodeType::Fiber => 50.0,       // Small rectangular nodes (like "Fiber Fused Edfa")
+            NodeType::Fused => 50.0,       // Small circular nodes
+        }
+    }
+
+    /// Check if a node type should display its label based on current screen radius
+    /// This provides fine-grained control over label visibility
+    pub fn should_display_label(node_type: NodeType, screen_radius: f32) -> bool {
+        let min_radius = Self::get_min_label_display_radius(node_type);
+        screen_radius >= min_radius
+    }
 }
 
 // Utility functions for color manipulation
@@ -421,23 +446,27 @@ impl AppConfig {
     }
 }
 
-/// Global configuration instance
-static GLOBAL_CONFIG: OnceLock<AppConfig> = OnceLock::new();
+use std::sync::Mutex;
+
+/// Global configuration instance with Mutex for dynamic updates
+static GLOBAL_CONFIG: Mutex<Option<AppConfig>> = Mutex::new(None);
 
 /// Initialize the global configuration
 pub fn init_config(config: AppConfig) {
-    // This will only set the config if it hasn't been set before
-    GLOBAL_CONFIG.get_or_init(|| config);
+    // Update the global config with new values
+    if let Ok(mut global_config) = GLOBAL_CONFIG.lock() {
+        *global_config = Some(config);
+    }
 }
 
 /// Get the global configuration
-pub fn get_config() -> &'static AppConfig {
-    GLOBAL_CONFIG.get_or_init(AppConfig::default)
+pub fn get_config() -> AppConfig {
+    GLOBAL_CONFIG.lock().unwrap().clone().unwrap_or_else(AppConfig::default)
 }
 
 /// Get the grid configuration from the global config
-pub fn get_grid_config() -> &'static GridConfig {
-    &get_config().grid
+pub fn get_grid_config() -> GridConfig {
+    get_config().grid
 }
 
 /// Get the color theme from the global config

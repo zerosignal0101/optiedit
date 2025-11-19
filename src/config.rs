@@ -38,6 +38,42 @@ pub enum ConnectionType {
     Bidirectional = 2, // Line with arrows on both ends
 }
 
+/// Context menu types for different interaction scenarios
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextMenuType {
+    EmptySpace,     // Right-click on empty canvas area
+    Node,           // Right-click on a node
+    Connection,     // Right-click on a connection
+    Multiple,       // Right-click with multiple selections
+}
+
+/// Available actions in context menus
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextMenuAction {
+    // Node actions
+    AddNode(NodeType),
+    DeleteNode,
+    EditNodeProperties,
+    CopyNode,
+    CutNode,
+    PasteNode,
+
+    // Connection actions
+    DeleteConnection,
+    EditConnectionProperties,
+
+    // General actions
+    SelectAll,
+    ClearSelection,
+    Paste,           // For general pasting
+
+    // Separator (visual divider in menu)
+    Separator,
+
+    // Sub-menu headers
+    Header(String),
+}
+
 impl ConnectionType {
     pub fn from_u32(value: u32) -> Self {
         match value {

@@ -278,6 +278,60 @@ impl State {
             &elements,
         );
 
+        // Check for right-click events and trigger context menu
+        #[cfg(target_arch = "wasm32")]
+        for event in &events {
+            if matches!(event.action, crate::interaction::mouse_handler::MouseAction::RightClick) {
+                use crate::UserCommand;
+
+                // Determine menu type based on hit test result
+                let menu_type = match &event.element_type {
+                    Some(crate::interaction::ElementType::Node(node_id)) => {
+                        "node".to_string()
+                    },
+                    Some(crate::interaction::ElementType::Connection(connection_id)) => {
+                        "connection".to_string()
+                    },
+                    None => {
+                        // Check if there are selected elements for multiple selection menu
+                        if !self.selection_state.selected_nodes.is_empty() || !self.selection_state.selected_connections.is_empty() {
+                            "multiple".to_string()
+                        } else {
+                            "empty_space".to_string()
+                        }
+                    },
+                    _ => "empty_space".to_string(),
+                };
+
+                // Get target element ID
+                let target_element_id = match &event.element_type {
+                    Some(crate::interaction::ElementType::Node(node_id)) => Some(node_id.clone()),
+                    Some(crate::interaction::ElementType::Connection(connection_id)) => Some(connection_id.clone()),
+                    _ => None,
+                };
+
+                // Get selected elements
+                let selected_elements: Vec<String> = self.selection_state.selected_nodes
+                    .iter()
+                    .chain(self.selection_state.selected_connections.iter())
+                    .cloned()
+                    .collect();
+
+                // Create context menu request command
+                let context_menu_command = UserCommand::RequestContextMenu {
+                    menu_type,
+                    position: [event.position_screen.x, event.position_screen.y],
+                    world_position: [event.position_world.x, event.position_world.y],
+                    target_element_id,
+                    selected_elements,
+                };
+
+                // Process the context menu request command directly
+                self.process_command(context_menu_command);
+                break; // Only process the first right-click event
+            }
+        }
+
         // Check if drag ended and process node movements
         let had_drag_end = events.iter().any(|event| matches!(event.action, crate::interaction::mouse_handler::MouseAction::DragEnd));
 

@@ -28,6 +28,27 @@ pub enum UserCommand {
     DeselectElement(String),
     ClearSelection,
 
+    // Context menu commands
+    RequestContextMenu {
+        menu_type: String,              // "empty_space", "node", "connection", "multiple"
+        position: [f32; 2],             // 屏幕坐标
+        world_position: [f32; 2],       // 世界坐标
+        target_element_id: Option<String>, // 目标元素ID
+        selected_elements: Vec<String>, // 当前选中的元素
+    },
+
+    // Node addition commands
+    AddNodeAtPosition {
+        position: [f32; 2],       // 世界坐标位置
+        node_type: String,        // 节点类型
+        temporary_id: String,      // 临时ID，用于标识预览节点
+    },
+    ConfirmNodeCreation {
+        position: [f32; 2],       // 确认创建位置
+        node_type: String,        // 节点类型
+        request_id: String,       // 请求ID
+    },
+
     // Keyboard shortcuts
     Undo,
     Redo,
@@ -109,6 +130,60 @@ impl State {
             UserCommand::MouseRightClick { .. } => {
                 // TODO: Delegate to interaction manager
                 log::info!("Mouse right click command received");
+            }
+
+            UserCommand::RequestContextMenu {
+                menu_type,
+                position,
+                world_position,
+                target_element_id,
+                selected_elements
+            } => {
+                log::info!("Requesting context menu: type={}, position=({:.1}, {:.1}), world=({:.1}, {:.1}), target={:?}, selected_count={}",
+                    menu_type, position[0], position[1], world_position[0], world_position[1], target_element_id, selected_elements.len());
+
+                #[cfg(target_arch = "wasm32")]
+                {
+                    use crate::{ContextMenuRequest, call_js_context_menu_request_callback};
+
+                    let menu_request = ContextMenuRequest {
+                        menu_type,
+                        position,
+                        world_position,
+                        target_element_id,
+                        selected_elements,
+                        timestamp: js_sys::Date::now(),
+                    };
+
+                    // 调用 JS 回调通知 Vue 显示右键菜单
+                    call_js_context_menu_request_callback(menu_request);
+                }
+            }
+
+            UserCommand::AddNodeAtPosition {
+                position,
+                node_type,
+                temporary_id
+            } => {
+                log::info!("Adding temporary node at position ({:.1}, {:.1}) with type: {}",
+                    position[0], position[1], node_type);
+
+                // TODO: 实现临时节点的添加和预览逻辑
+                // 这里可以在拓扑中添加一个临时节点，等待确认
+            }
+
+            UserCommand::ConfirmNodeCreation {
+                position,
+                node_type,
+                request_id
+            } => {
+                log::info!("Confirming node creation at position ({:.1}, {:.1}) with type: {}, request_id: {}",
+                    position[0], position[1], node_type, request_id);
+
+                // TODO: 实现节点创建确认逻辑
+                // 1. 创建节点创建请求
+                // 2. 发送给Vue确认
+                // 3. Vue确认后创建正式节点
             }
 
             UserCommand::SelectElement(element_id) => {

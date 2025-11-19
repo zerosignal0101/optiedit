@@ -58,6 +58,7 @@ thread_local! {
     static NODE_DELETE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
     static NODE_CREATE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
     static CONNECTION_DELETE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
+    static CONTEXT_MENU_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
 }
 
 
@@ -151,6 +152,28 @@ pub struct ConnectionDeleteConfirmation {
     pub timestamp: f64,                  // 确认时间戳
 }
 
+// 右键菜单请求数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ContextMenuRequest {
+    pub menu_type: String,              // 菜单类型: "empty_space", "node", "connection", "multiple"
+    pub position: [f32; 2],             // 右键位置（屏幕坐标）
+    pub world_position: [f32; 2],       // 右键位置（世界坐标）
+    pub target_element_id: Option<String>, // 目标元素ID（如果右键点击的是元素）
+    pub selected_elements: Vec<String>, // 当前选中的元素ID列表
+    pub timestamp: f64,                 // 请求时间戳
+}
+
+// 菜单项选择数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Deserialize, Clone, Debug)]
+pub struct MenuActionSelection {
+    pub action: String,                 // 选择的动作: "add_node", "delete_node", "edit_properties" 等
+    pub action_data: Option<serde_json::Value>, // 动作相关数据（如节点类型等）
+    pub context_info: ContextMenuRequest, // 原始上下文信息
+    pub timestamp: f64,                 // 选择时间戳
+}
+
 // 从 Rust 触发 JS 回调的辅助函数 - 增强版本
 #[cfg(target_arch = "wasm32")]
 pub fn call_js_node_selected_callback(node_id: String) {
@@ -240,6 +263,32 @@ pub fn call_js_connection_delete_request_callback(delete_request: ConnectionDele
             }
         } else {
             log::warn!("WASM: Connection delete request 回调尚未注册。");
+        }
+    });
+}
+
+// 右键菜单请求回调函数
+#[cfg(target_arch = "wasm32")]
+pub fn call_js_context_menu_request_callback(menu_request: ContextMenuRequest) {
+    CONTEXT_MENU_REQUEST_CALLBACK.with(|callback_cell| {
+        if let Some(js_function) = callback_cell.borrow().as_ref() {
+            // 将右键菜单请求数据转换为 JsValue
+            let js_value = match serde_wasm_bindgen::to_value(&menu_request) {
+                Ok(val) => val,
+                Err(e) => {
+                    log::error!("WASM: 右键菜单请求数据序列化失败: {:?}", e);
+                    return;
+                }
+            };
+
+            if let Err(e) = js_function.call1(&JsValue::NULL, &js_value) {
+                log::error!("WASM: 调用 context menu request 回调失败: {:?}", e);
+            } else {
+                log::info!("WASM: 成功发送右键菜单请求回调，菜单类型: {}, 位置: ({:.1}, {:.1})",
+                    menu_request.menu_type, menu_request.position[0], menu_request.position[1]);
+            }
+        } else {
+            log::warn!("WASM: Context menu request 回调尚未注册。");
         }
     });
 }
@@ -784,6 +833,58 @@ impl WasmApi {
         }
 
         log::info!("WASM: Connection deletion confirmation processed for request {}", request_id_for_log);
+        Ok(())
+    }
+
+    // Register context menu request callback
+    #[wasm_bindgen(js_name = registerContextMenuRequestCallback)]
+    pub fn register_context_menu_request_callback(&self, callback: Function) -> Result<(), JsValue> {
+        CONTEXT_MENU_REQUEST_CALLBACK.with(|callback_cell| {
+            *callback_cell.borrow_mut() = Some(callback);
+        });
+
+        log::info!("WASM: Context menu request callback registered successfully.");
+        Ok(())
+    }
+
+    // Handle menu action selection from Vue (when user selects a menu item)
+    #[wasm_bindgen(js_name = handleMenuActionSelection)]
+    pub fn handle_menu_action_selection(&self, selection: JsValue) -> Result<(), JsValue> {
+        // 将 JsValue 转换为 MenuActionSelection
+        let menu_selection: MenuActionSelection = match serde_wasm_bindgen::from_value(selection) {
+            Ok(sel) => sel,
+            Err(e) => {
+                log::error!("WASM: Failed to parse menu action selection: {:?}", e);
+                return Err(JsValue::from_str(&format!("Failed to parse menu action selection: {:?}", e)));
+            }
+        };
+
+        log::info!("WASM: Received menu action selection: {}", menu_selection.action);
+
+        // TODO: 根据不同的菜单动作执行相应的操作
+        // 目前先记录日志，后续会实现具体的处理逻辑
+        match menu_selection.action.as_str() {
+            "add_node" => {
+                log::info!("WASM: Add node action selected with data: {:?}", menu_selection.action_data);
+                // TODO: 实现添加节点的逻辑
+            }
+            "delete_node" => {
+                log::info!("WASM: Delete node action selected");
+                // TODO: 实现删除节点的逻辑
+            }
+            "edit_properties" => {
+                log::info!("WASM: Edit properties action selected");
+                // TODO: 实现编辑属性的逻辑
+            }
+            "delete_connection" => {
+                log::info!("WASM: Delete connection action selected");
+                // TODO: 实现删除连接的逻辑
+            }
+            _ => {
+                log::warn!("WASM: Unknown menu action: {}", menu_selection.action);
+            }
+        }
+
         Ok(())
     }
 }

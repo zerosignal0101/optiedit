@@ -209,6 +209,15 @@ impl MouseHandler {
                         element_type: Some(hit_result.element_type),
                         timestamp: now,
                     });
+                } else {
+                    // Right click on empty space
+                    events.push(MouseEvent {
+                        action: MouseAction::RightClick,
+                        position_screen: interaction_manager.mouse_position_screen,
+                        position_world: mouse_world_pos,
+                        element_type: None,
+                        timestamp: now,
+                    });
                 }
             }
 
@@ -518,7 +527,9 @@ impl MouseHandler {
 
                 MouseAction::RightClick => {
                     info!("Right click on: {:?}", event.element_type);
-                    // TODO: Show context menu
+
+                    // Determine context menu request data - will be processed outside this function
+                    // The actual command processing happens in app_state.rs after this function returns
                 }
             }
         }

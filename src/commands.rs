@@ -38,6 +38,12 @@ pub enum UserCommand {
     },
 
     // Node addition commands
+    CreateNode {
+        position_screen: cgmath::Vector2<f32>, // 屏幕坐标位置
+        node_type: crate::config::NodeType,    // 节点类型
+        element_data: crate::scene::element::ElementData, // 节点数据
+        request_id: Option<String>,             // 请求ID
+    },
     AddNodeAtPosition {
         position: [f32; 2],       // 世界坐标位置
         node_type: String,        // 节点类型
@@ -130,6 +136,59 @@ impl State {
             UserCommand::MouseRightClick { .. } => {
                 // TODO: Delegate to interaction manager
                 log::info!("Mouse right click command received");
+            }
+
+            UserCommand::CreateNode {
+                position_screen,
+                node_type,
+                element_data,
+                request_id
+            } => {
+                log::info!("Creating node at screen position ({:.1}, {:.1}) with type: {:?}, request_id: {:?}",
+                    position_screen.x, position_screen.y, node_type, request_id);
+
+                // 将屏幕坐标转换为世界坐标
+                let position_world = self.camera.screen_to_world(glam::Vec2::new(position_screen.x, position_screen.y));
+
+                // 创建新的节点数据，更新位置信息
+                let mut new_element_data = element_data;
+                new_element_data.metadata.location.x = position_world.x;
+                new_element_data.metadata.location.y = position_world.y;
+
+                // 将节点添加到拓扑数据中
+                if let Some(topology) = self.topology_renderer.get_topology_mut() {
+                    topology.elements.push(new_element_data.clone());
+
+                    log::info!("Node added to topology: {} at ({:.1}, {:.1})",
+                        new_element_data.element_id, position_world.x, position_world.y);
+
+                    // 创建拓扑数据的克隆以重新加载
+                    let updated_topology = topology.clone();
+
+                    // 重新加载拓扑到渲染器
+                    self.topology_renderer.load_topology(updated_topology, &self.device);
+                    self.topology_renderer.update_gpu_buffers(&self.queue);
+
+                    // 立即更新文本标签字体大小，防止添加后文本大小闪烁
+                    self.topology_renderer.force_update_text_font_sizes(&self.camera);
+
+                    // 可选：自动选择新创建的节点
+                    self.selection_state.clear_all();
+                    self.selection_state.select_node(
+                        new_element_data.element_id.clone(),
+                        crate::interaction::selection::SelectionMode::Single
+                    );
+
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        use crate::call_js_node_selected_callback;
+                        call_js_node_selected_callback(new_element_data.element_id.clone());
+                    }
+
+                    log::info!("Node creation completed and topology updated");
+                } else {
+                    log::error!("Cannot access topology data for node creation");
+                }
             }
 
             UserCommand::RequestContextMenu {

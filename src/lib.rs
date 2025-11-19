@@ -887,6 +887,70 @@ impl WasmApi {
 
         Ok(())
     }
+
+    // 创建节点的外部接口 - 供 Vue 直接调用
+    #[wasm_bindgen(js_name = createNodeAtPosition)]
+    pub fn create_node_at_position(
+        &self,
+        x: f32,
+        y: f32,
+        node_type: String,
+        name: Option<String>,
+        element_id: Option<String>,
+    ) -> Result<JsValue, JsValue> {
+        let node_type_enum = config::ColorTheme::node_type_from_string(&node_type);
+
+        // 解析传入的坐标，假设是屏幕坐标
+        let position_screen = cgmath::Vector2::new(x, y);
+
+        // 获取或生成节点信息
+        let node_name = name.unwrap_or_else(|| format!("{}_{}", node_type, uuid::Uuid::new_v4().to_string()[..8].to_string()));
+        let node_id = element_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+        // 创建元数据
+        let metadata = scene::element::Metadata {
+            location: scene::element::Location { x: 0.0, y: 0.0 }, // 暂时设为0，将由 SceneRenderer 转换
+        };
+
+        // 创建元素数据
+        let element_data = scene::element::ElementData {
+            name: node_name.clone(),
+            node_type: node_type.clone(),
+            type_variety: "default".to_string(),
+            metadata,
+            element_id: node_id.clone(),
+        };
+
+        // 生成请求ID
+        let request_id = format!("create_node_{}", uuid::Uuid::new_v4().to_string());
+
+        // 通过命令系统发送节点创建请求
+        let command = UserCommand::CreateNode {
+            position_screen,
+            node_type: node_type_enum,
+            element_data,
+            request_id: Some(request_id.clone()),
+        };
+
+        if self.proxy.send_event(command).is_err() {
+            let mut error_map = serde_json::Map::new();
+            error_map.insert("success".to_string(), serde_json::Value::Bool(false));
+            error_map.insert("error".to_string(), serde_json::Value::String("Failed to send CreateNode command".to_string()));
+            error_map.insert("request_id".to_string(), serde_json::Value::String(request_id.clone()));
+
+            return serde_wasm_bindgen::to_value(&error_map)
+                .map_err(|e| JsValue::from_str(&format!("序列化错误: {}", e)));
+        }
+
+        // 立即返回成功响应，实际的节点创建将在后台处理
+        let mut result_map = serde_json::Map::new();
+        result_map.insert("success".to_string(), serde_json::Value::Bool(true));
+        result_map.insert("request_id".to_string(), serde_json::Value::String(request_id.clone()));
+        result_map.insert("message".to_string(), serde_json::Value::String("Node creation request sent".to_string()));
+
+        serde_wasm_bindgen::to_value(&result_map)
+            .map_err(|e| JsValue::from_str(&format!("序列化错误: {}", e)))
+    }
 }
 
 #[cfg(target_arch = "wasm32")]

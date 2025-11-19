@@ -1,19 +1,19 @@
 use serde::{Deserialize, Serialize};
 
 /// 表示地理位置的坐标
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct Location {
     pub x: f32,
     pub y: f32,
 }
 
 /// 表示节点的元数据，其中包含位置信息
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct Metadata {
     pub location: Location,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ElementData {
     pub name: String,
     

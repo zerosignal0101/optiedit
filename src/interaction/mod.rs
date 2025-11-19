@@ -21,6 +21,7 @@ pub enum InteractionMode {
     Panning,
     BoxSelection,
     Dragging,
+    ConnectionMode,    // 连接模式：用于创建节点间的连接
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +66,12 @@ pub struct InteractionManager {
     // Camera control for canvas dragging
     pub canvas_drag_start: Option<Vec2>,
     pub camera_start_transform: Option<(glam::Vec2, f32)>, // (position, zoom)
+
+    // Connection mode
+    pub connection_start_node: Option<String>,    // 连接起始节点ID
+    pub connection_preview_end: Option<Vec2>,     // 连接预览终点位置
+    pub is_creating_connection: bool,             // 是否正在创建连接
+    pub completed_connection: Option<(String, String)>, // 已完成的连接 (from_node, to_node)
 }
 
 impl InteractionManager {
@@ -97,6 +104,12 @@ impl InteractionManager {
             // Camera control for canvas dragging
             canvas_drag_start: None,
             camera_start_transform: None,
+
+            // Connection mode
+            connection_start_node: None,
+            connection_preview_end: None,
+            is_creating_connection: false,
+            completed_connection: None,
         }
     }
 
@@ -235,38 +248,50 @@ impl InteractionManager {
             MouseButton::Left => {
                 self.is_mouse_left_pressed = pressed;
                 if pressed {
-                    debug!("INTERACTION MANAGER: Left button PRESSED, checking hovered element: {:?}", self.hovered_element);
+                    debug!("INTERACTION MANAGER: Left button PRESSED, checking hovered element: {:?}, current_mode: {:?}", self.hovered_element, self.mode);
                     // Check what we're hovering over
                     match &self.hovered_element {
                         Some(ElementType::Node(node_id)) => {
-                            // Record potential drag start, but don't set dragging mode yet
-                            // Let MouseHandler determine if this becomes a drag or just a click
-                            log::info!("Potential drag start on node: {} at ({:.1}, {:.1})", node_id, self.mouse_position_world.x, self.mouse_position_world.y);
-                            self.drag_start_position = self.mouse_position_world;
+                            // In connection mode, handle node clicks for connection creation
+                            if self.mode == InteractionMode::ConnectionMode {
+                                debug!("INTERACTION MANAGER: Node click in ConnectionMode - handle connection logic");
+                                // Connection logic is handled in MouseHandler
+                            } else {
+                                // Record potential drag start, but don't set dragging mode yet
+                                // Let MouseHandler determine if this becomes a drag or just a click
+                                log::info!("Potential drag start on node: {} at ({:.1}, {:.1})", node_id, self.mouse_position_world.x, self.mouse_position_world.y);
+                                self.drag_start_position = self.mouse_position_world;
 
-                            // Don't set dragging mode here - let MouseHandler handle drag detection
-                            // The mode will be set in MouseHandler when actual drag is detected
-                            // Allow drag to start regardless of Ctrl state - DragStart handler will manage selection
-                            debug!("INTERACTION MANAGER: Preparing for potential drag on node {} (ctrl: {})", node_id, self.is_ctrl_pressed);
+                                // Don't set dragging mode here - let MouseHandler handle drag detection
+                                // The mode will be set in MouseHandler when actual drag is detected
+                                // Allow drag to start regardless of Ctrl state - DragStart handler will manage selection
+                                debug!("INTERACTION MANAGER: Preparing for potential drag on node {} (ctrl: {})", node_id, self.is_ctrl_pressed);
+                            }
                         }
                         Some(ElementType::Connection(_)) | Some(ElementType::Empty) => {
-                            debug!("INTERACTION MANAGER: Not a draggable node, ctrl_pressed: {}", self.is_ctrl_pressed);
+                            debug!("INTERACTION MANAGER: Not a draggable node, ctrl_pressed: {}, current_mode: {:?}", self.is_ctrl_pressed, self.mode);
                             // Don't start dragging for connections or nodes when Ctrl is pressed
                             // These will be handled by the selection system
-                            if self.is_ctrl_pressed {
+                            if self.is_ctrl_pressed && self.mode != InteractionMode::ConnectionMode {
                                 debug!("INTERACTION MANAGER: Starting BOX_SELECTION mode");
                                 self.mode = InteractionMode::BoxSelection;
                                 self.start_box_selection(self.mouse_position_world);
-                            } else {
-                                // Allow normal canvas interaction
+                            } else if self.mode != InteractionMode::ConnectionMode {
+                                // Allow normal canvas interaction (only in non-connection modes)
                                 debug!("INTERACTION MANAGER: Setting NORMAL mode (canvas can pan)");
                                 self.mode = InteractionMode::Normal;
+                            } else {
+                                debug!("INTERACTION MANAGER: Staying in ConnectionMode for empty space click");
                             }
                         }
                         None => {
-                            debug!("INTERACTION MANAGER: No hovered element, setting NORMAL mode (canvas can pan)");
-                            // Empty space - allow canvas panning
-                            self.mode = InteractionMode::Normal;
+                            debug!("INTERACTION MANAGER: No hovered element, current_mode: {:?}", self.mode);
+                            if self.mode != InteractionMode::ConnectionMode {
+                                // Empty space - allow canvas panning in non-connection modes
+                                self.mode = InteractionMode::Normal;
+                            } else {
+                                debug!("INTERACTION MANAGER: Staying in ConnectionMode for no element hover");
+                            }
                         }
                     }
                 } else {
@@ -277,9 +302,15 @@ impl InteractionManager {
                             self.dragged_elements.iter().next().unwrap_or(&"unknown".to_string()),
                             final_pos.x, final_pos.y, drag_distance);
                     }
-                    debug!("INTERACTION MANAGER: Left button RELEASED - setting NORMAL mode");
+                    debug!("INTERACTION MANAGER: Left button RELEASED - current_mode: {:?}", self.mode);
                     // Release button - clear dragging state
-                    self.mode = InteractionMode::Normal;
+                    // Don't reset to Normal mode if we're in ConnectionMode
+                    if self.mode != InteractionMode::ConnectionMode {
+                        self.mode = InteractionMode::Normal;
+                        debug!("INTERACTION MANAGER: Reset to NORMAL mode");
+                    } else {
+                        debug!("INTERACTION MANAGER: Staying in ConnectionMode after release");
+                    }
                     self.dragged_elements.clear();
                     self.box_selection_start = None;
                     self.box_selection_end = None;
@@ -385,6 +416,110 @@ impl InteractionManager {
         self.canvas_drag_start = None;
         self.camera_start_transform = None;
         debug!("Canvas drag ended");
+    }
+
+    // Connection mode methods
+    pub fn set_connection_mode(&mut self, enabled: bool) {
+        if enabled {
+            self.mode = InteractionMode::ConnectionMode;
+            // 重置连接状态
+            self.connection_start_node = None;
+            self.connection_preview_end = None;
+            self.is_creating_connection = false;
+            info!("Connection mode enabled");
+        } else {
+            self.mode = InteractionMode::Normal;
+            // 退出连接模式时清理状态
+            self.connection_start_node = None;
+            self.connection_preview_end = None;
+            self.is_creating_connection = false;
+            info!("Connection mode disabled");
+        }
+    }
+
+    pub fn is_in_connection_mode(&self) -> bool {
+        self.mode == InteractionMode::ConnectionMode
+    }
+
+    pub fn start_connection(&mut self, node_id: String) {
+        if self.is_in_connection_mode() {
+            self.connection_start_node = Some(node_id.clone());
+            self.is_creating_connection = true;
+            info!("开始创建连接，起始节点: {}", node_id);
+        }
+    }
+
+    pub fn update_connection_preview(&mut self, world_pos: Vec2) {
+        if self.is_in_connection_mode() && self.is_creating_connection {
+            self.connection_preview_end = Some(world_pos);
+        }
+    }
+
+    pub fn finish_connection(&mut self, target_node: String, _elements: &[ElementData], connections: &[ConnectionData]) -> Option<(String, String)> {
+        if self.is_in_connection_mode() && self.is_creating_connection {
+            let start_node = self.connection_start_node.clone()?;
+
+            // Check for duplicate connection
+            if self.is_duplicate_connection(&start_node, &target_node, connections) {
+                info!("检测到重复连接，从节点 {} 到节点 {}，阻止创建", start_node, target_node);
+                self.cancel_connection(); // Reset connection state
+                return None;
+            }
+
+            // 存储已完成的连接信息
+            self.completed_connection = Some((start_node.clone(), target_node.clone()));
+
+            // 重置连接状态
+            self.connection_start_node = None;
+            self.connection_preview_end = None;
+            self.is_creating_connection = false;
+
+            info!("完成连接创建，从节点 {} 到节点 {}", start_node, target_node);
+            Some((start_node, target_node))
+        } else {
+            None
+        }
+    }
+
+    /// Check if a connection between two nodes already exists
+    fn is_duplicate_connection(&self, from_node: &str, to_node: &str, connections: &[ConnectionData]) -> bool {
+        // Don't allow self-connections
+        if from_node == to_node {
+            info!("阻止自连接: {}", from_node);
+            return true;
+        }
+
+        // Check if there's already a connection in the same direction
+        for connection in connections {
+            if connection.from_node == from_node && connection.to_node == to_node {
+                info!("发现重复连接: {} -> {} (existing ID: {})", from_node, to_node, connection.connection_id);
+                return true;
+            }
+        }
+
+        false
+    }
+
+    pub fn get_completed_connection(&mut self) -> Option<(String, String)> {
+        self.completed_connection.take()
+    }
+
+    pub fn cancel_connection(&mut self) {
+        if self.is_in_connection_mode() {
+            self.connection_start_node = None;
+            self.connection_preview_end = None;
+            self.is_creating_connection = false;
+            info!("取消连接创建");
+        }
+    }
+
+    pub fn get_connection_preview(&self) -> Option<(String, Vec2)> {
+        if self.is_in_connection_mode() && self.is_creating_connection {
+            self.connection_start_node.clone()
+                .map(|start| (start, self.connection_preview_end.unwrap_or(Vec2::ZERO)))
+        } else {
+            None
+        }
     }
 
     pub fn is_canvas_dragging(&self) -> bool {

@@ -90,55 +90,81 @@ impl MouseHandler {
                     mouse_world_pos.x, mouse_world_pos.y,
                     interaction_manager.mouse_position_screen.x, interaction_manager.mouse_position_screen.y);
 
-                // Perform hit test
-                let hit_result = interaction_manager.hit_test(elements, connections);
-                if let Some(ref hit_result) = hit_result {
-                    debug!("Mouse hit test: {:?} at {:?}", hit_result.element_type, hit_result.world_position);
-
-                    // Check for double click
-                    let is_double_click = self.check_double_click(&hit_result.element_type, now);
-
-                    if is_double_click {
-                        events.push(MouseEvent {
-                            action: MouseAction::DoubleClick,
-                            position_screen: interaction_manager.mouse_position_screen,
-                            position_world: mouse_world_pos,
-                            element_type: Some(hit_result.element_type.clone()),
-                            timestamp: now,
-                        });
+                // Handle connection mode clicks
+                if interaction_manager.is_in_connection_mode() {
+                    let hit_result = interaction_manager.hit_test(elements, connections);
+                    if let Some(ref hit_result) = hit_result {
+                        if let ElementType::Node(node_id) = &hit_result.element_type {
+                            // In connection mode, clicking on nodes creates connections
+                            if interaction_manager.connection_start_node.is_some() {
+                                // Finish connection at this node
+                                interaction_manager.finish_connection(node_id.clone(), elements, connections);
+                            } else {
+                                // Start new connection from this node
+                                interaction_manager.start_connection(node_id.clone());
+                            }
+                        }
                     } else {
-                        events.push(MouseEvent {
-                            action: MouseAction::Click,
-                            position_screen: interaction_manager.mouse_position_screen,
-                            position_world: mouse_world_pos,
-                            element_type: Some(hit_result.element_type.clone()),
-                            timestamp: now,
-                        });
+                        // Click on empty space in connection mode - cancel current connection
+                        interaction_manager.cancel_connection();
                     }
 
-                    // Prepare for potential dragging but don't start yet
-                    // Actual drag detection happens in handle_mouse_move
-                    if interaction_manager.mode != super::InteractionMode::BoxSelection {
-                        // Store drag start position for later drag detection
-                        interaction_manager.drag_start_position = mouse_world_pos;
-
-                        // Don't generate DragStart event here - wait for actual drag detection
-                        debug!("Preparing potential drag on {:?}", hit_result.element_type);
-                    }
+                    // In connection mode, don't generate click events for normal processing
+                    // This prevents conflicts with normal node selection logic
+                    // Also don't prepare for dragging in connection mode
                 } else {
-                    // Click on empty space - could start box selection or canvas drag
-                    if interaction_manager.is_ctrl_pressed {
-                        interaction_manager.start_box_selection(mouse_world_pos);
-                    }
+                    // Normal mode handling
+                    // Perform hit test
+                    let hit_result = interaction_manager.hit_test(elements, connections);
+                    if let Some(ref hit_result) = hit_result {
+                        debug!("Mouse hit test: {:?} at {:?}", hit_result.element_type, hit_result.world_position);
 
-                    // Don't generate Click event immediately for empty space clicks
-                    // Wait to see if this becomes a drag operation
-                    // This prevents clearing selection when user intends to drag canvas
+                        // Check for double click
+                        let is_double_click = self.check_double_click(&hit_result.element_type, now);
+
+                        if is_double_click {
+                            events.push(MouseEvent {
+                                action: MouseAction::DoubleClick,
+                                position_screen: interaction_manager.mouse_position_screen,
+                                position_world: mouse_world_pos,
+                                element_type: Some(hit_result.element_type.clone()),
+                                timestamp: now,
+                            });
+                        } else {
+                            events.push(MouseEvent {
+                                action: MouseAction::Click,
+                                position_screen: interaction_manager.mouse_position_screen,
+                                position_world: mouse_world_pos,
+                                element_type: Some(hit_result.element_type.clone()),
+                                timestamp: now,
+                            });
+                        }
+
+                        // Prepare for potential dragging but don't start yet
+                        // Actual drag detection happens in handle_mouse_move
+                        if interaction_manager.mode != super::InteractionMode::BoxSelection {
+                            // Store drag start position for later drag detection
+                            interaction_manager.drag_start_position = mouse_world_pos;
+
+                            // Don't generate DragStart event here - wait for actual drag detection
+                            debug!("Preparing potential drag on {:?}", hit_result.element_type);
+                        }
+                    } else {
+                        // Click on empty space - could start box selection or canvas drag
+                        if interaction_manager.is_ctrl_pressed {
+                            interaction_manager.start_box_selection(mouse_world_pos);
+                        }
+
+                        // Don't generate Click event immediately for empty space clicks
+                        // Wait to see if this becomes a drag operation
+                        // This prevents clearing selection when user intends to drag canvas
+                    }
                 }
 
                 self.last_click_time = Some(now);
-                // Use the hit result from above (line 82) instead of calling hit_test again
-                let hit_element = if let Some(ref hit_result) = hit_result {
+                // Get the hit result for last click tracking
+                let current_hit_result = interaction_manager.hit_test(elements, connections);
+                let hit_element = if let Some(ref hit_result) = current_hit_result {
                     hit_result.element_type.clone()
                 } else {
                     ElementType::Empty
@@ -243,6 +269,11 @@ impl MouseHandler {
 
         debug!("MouseHandler::handle_mouse_move called at world pos: ({:.1}, {:.1})", mouse_world_pos.x, mouse_world_pos.y);
 
+        // Update connection preview if in connection mode
+        if interaction_manager.is_in_connection_mode() {
+            interaction_manager.update_connection_preview(mouse_world_pos);
+        }
+
         // Update box selection if active
         if interaction_manager.mode == super::InteractionMode::BoxSelection {
             interaction_manager.update_box_selection(mouse_world_pos);
@@ -334,14 +365,17 @@ impl MouseHandler {
                 debug!("Checking drag: distance {:.1}, threshold 8.0", drag_distance);
             }
 
+            // In connection mode, only allow canvas dragging, not node dragging
+            let is_connection_mode = interaction_manager.is_in_connection_mode();
+
             // Use a moderate threshold to distinguish between click and drag
             if drag_distance > 8.0 && !self.drag_started {
                 // Consider this as drag starting, don't clear selection on mouse release
-                debug!("Drag started with distance: {:.1}", drag_distance);
+                debug!("Drag started with distance: {:.1}, connection_mode: {}", drag_distance, is_connection_mode);
                 self.drag_started = true;
 
-                if let Some(ElementType::Node(node_id)) = &interaction_manager.hovered_element {
-                    // Node dragging - set dragging mode and generate DragStart event
+                if let Some(ElementType::Node(node_id)) = &interaction_manager.hovered_element && !is_connection_mode {
+                    // Node dragging - set dragging mode and generate DragStart event (only in normal mode)
                     interaction_manager.mode = super::InteractionMode::Dragging;
 
                     events.push(MouseEvent {
@@ -354,8 +388,9 @@ impl MouseHandler {
 
                     // Don't add nodes to dragged_elements here - let DragStart event handler manage it
                     debug!("Node drag started for {} - DragStart event generated", node_id);
-                } else {
+                } else if interaction_manager.hovered_element.is_none() || is_connection_mode {
                     // Canvas dragging - start canvas drag mode
+                    // Allow canvas dragging in both normal mode and connection mode
                     debug!("Canvas drag detected, starting canvas drag");
                     interaction_manager.start_canvas_drag(interaction_manager.mouse_position_screen, camera);
                 }
@@ -541,7 +576,12 @@ impl MouseHandler {
             info!("DRAG END: About to reset dragged_elements. Current count: {}", interaction_manager.dragged_elements.len());
             mouse_handler.drag_started = false;
             mouse_handler.last_screen_position = None;
-            interaction_manager.mode = super::InteractionMode::Normal;
+            // Always reset to Normal mode, unless we're in ConnectionMode (connection mode should persist)
+            if interaction_manager.mode != super::InteractionMode::ConnectionMode {
+                interaction_manager.mode = super::InteractionMode::Normal;
+            } else {
+                debug!("Remaining in ConnectionMode after drag end");
+            }
             info!("DRAG END: Reset dragged_elements. New count: {}", interaction_manager.dragged_elements.len());
             debug!("Drag end completed - reset all dragging states");
         }

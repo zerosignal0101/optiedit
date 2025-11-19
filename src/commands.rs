@@ -65,6 +65,17 @@ pub enum UserCommand {
     ZoomReset,
     ToggleTheme,
 
+    // Connection mode
+    SetConnectionMode { enabled: bool },
+
+    // Connection creation
+    CreateConnection {
+        from_node_id: String,
+        to_node_id: String,
+        connection_type: crate::config::ConnectionType,
+        request_id: Option<String>,
+    },
+
     // Drag and drop
     DragStart { element_id: String, start_pos: [f32; 2] },
     DragUpdate { delta: [f32; 2] },
@@ -90,6 +101,17 @@ pub enum UserCommand {
         success: bool,
         deleted_connection_ids: Vec<String>,
         failed_connection_ids: Vec<String>,
+        error_message: Option<String>,
+    },
+
+    // Connection creation commands
+    ConfirmConnectionCreation {
+        request_id: String,
+        success: bool,
+        created_connection_id: Option<String>,
+        from_node_id: Option<String>,
+        to_node_id: Option<String>,
+        connection_type: Option<String>,
         error_message: Option<String>,
     },
 
@@ -307,6 +329,55 @@ impl State {
             UserCommand::ToggleTheme => {
                 log::info!("Theme toggle requested");
                 // TODO: Implement theme toggle
+            }
+
+            UserCommand::SetConnectionMode { enabled } => {
+                log::info!("Setting connection mode: {}", enabled);
+                self.interaction_manager.set_connection_mode(enabled);
+
+                #[cfg(target_arch = "wasm32")]
+                {
+                    // 可以在这里添加回调通知 Vue 连接模式状态变化
+                    // 目前先记录日志
+                    log::info!("WASM: Connection mode set to {}", enabled);
+                }
+            }
+
+            UserCommand::CreateConnection {
+                from_node_id,
+                to_node_id,
+                connection_type,
+                request_id
+            } => {
+                log::info!("Creating connection: {} -> {} with type {:?}, request_id: {:?}",
+                    from_node_id, to_node_id, connection_type, request_id);
+
+                // 创建连接数据
+                let connection_id = format!("conn_{}", uuid::Uuid::new_v4().to_string());
+                let connection_data = crate::scene::connection::ConnectionData {
+                    from_node: from_node_id.clone(),
+                    to_node: to_node_id.clone(),
+                    connection_id: connection_id.clone(),
+                };
+
+                // 将连接添加到拓扑数据中
+                if let Some(topology) = self.topology_renderer.get_topology_mut() {
+                    topology.connections.push(connection_data.clone());
+
+                    log::info!("Connection added to topology: {} from {} to {}",
+                        connection_data.connection_id, from_node_id, to_node_id);
+
+                    // 创建拓扑数据的克隆以重新加载
+                    let updated_topology = topology.clone();
+
+                    // 重新加载拓扑到渲染器
+                    self.topology_renderer.load_topology(updated_topology, &self.device);
+                    self.topology_renderer.update_gpu_buffers(&self.queue);
+
+                    log::info!("Connection creation completed and topology updated");
+                } else {
+                    log::error!("Cannot access topology data for connection creation");
+                }
             }
 
             // Camera panning
@@ -558,6 +629,9 @@ impl State {
                 failed_connection_ids,
                 error_message
             } => {
+                // 记录删除前的连接模式状态
+                let was_in_connection_mode = self.interaction_manager.is_in_connection_mode();
+                log::info!("Before connection deletion - connection mode: {}", was_in_connection_mode);
                 log::info!("Received connection deletion confirmation for request {}: success={}",
                     request_id, success);
 
@@ -622,9 +696,69 @@ impl State {
                         call_js_node_selected_callback("".to_string()); // 清空选择
                     }
 
+                    // 如果删除前处于连接模式，重新启用连接模式
+                    if was_in_connection_mode {
+                        log::info!("Restoring connection mode after deletion");
+                        self.interaction_manager.set_connection_mode(true);
+                    }
+
                     log::info!("Connection deletion completed and topology updated");
                 } else {
                     log::warn!("Connection deletion failed for request {}: {:?}", request_id, error_message);
+                    // TODO: 显示错误信息给用户
+                }
+            }
+
+            UserCommand::ConfirmConnectionCreation {
+                request_id,
+                success,
+                created_connection_id,
+                from_node_id,
+                to_node_id,
+                connection_type,
+                error_message
+            } => {
+                log::info!("Received connection creation confirmation for request {}: success={}",
+                    request_id, success);
+
+                if success {
+                    if let (Some(conn_id), Some(from_id), Some(to_id), Some(conn_type)) =
+                        (&created_connection_id, &from_node_id, &to_node_id, &connection_type) {
+                        log::info!("Successfully created connection {} from {} to {} with type {}",
+                            conn_id, from_id, to_id, conn_type);
+
+                        // 实际将连接添加到拓扑数据中
+                        // Vue 模拟了后端响应，但我们需要在这里真正添加连接
+                        let connection_data = crate::scene::connection::ConnectionData {
+                            from_node: from_id.clone(),
+                            to_node: to_id.clone(),
+                            connection_id: conn_id.clone(),
+                        };
+
+                        // 将连接添加到拓扑数据中
+                        if let Some(topology) = self.topology_renderer.get_topology_mut() {
+                            topology.connections.push(connection_data.clone());
+
+                            log::info!("Connection added to topology: {} from {} to {}",
+                                connection_data.connection_id, from_id, to_id);
+
+                            // 创建拓扑数据的克隆以重新加载
+                            let updated_topology = topology.clone();
+
+                            // 重新加载拓扑到渲染器
+                            self.topology_renderer.load_topology(updated_topology, &self.device);
+                            self.topology_renderer.update_gpu_buffers(&self.queue);
+
+                            log::info!("Connection creation completed and topology updated");
+                        } else {
+                            log::error!("Cannot access topology data for connection creation");
+                        }
+                    } else {
+                        log::error!("Connection creation confirmation missing required data: {:?}",
+                            (created_connection_id, from_node_id, to_node_id, connection_type));
+                    }
+                } else {
+                    log::warn!("Connection creation failed for request {}: {:?}", request_id, error_message);
                     // TODO: 显示错误信息给用户
                 }
             }

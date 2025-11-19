@@ -58,6 +58,7 @@ thread_local! {
     static NODE_DELETE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
     static NODE_CREATE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
     static CONNECTION_DELETE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
+    static CONNECTION_CREATE_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
     static CONTEXT_MENU_REQUEST_CALLBACK: RefCell<Option<Function>> = RefCell::new(None);
 }
 
@@ -148,6 +149,31 @@ pub struct ConnectionDeleteConfirmation {
     pub success: bool,                   // 删除是否成功
     pub deleted_connection_ids: Vec<String>, // 实际删除成功的连接ID
     pub failed_connection_ids: Vec<String>, // 删除失败的连接ID
+    pub error_message: Option<String>,   // 错误信息（如果失败）
+    pub timestamp: f64,                  // 确认时间戳
+}
+
+// 连接创建请求数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Clone, Debug)]
+pub struct ConnectionCreateRequest {
+    pub from_node_id: String,      // 起始节点ID
+    pub to_node_id: String,        // 目标节点ID
+    pub connection_type: String,   // 连接类型
+    pub timestamp: f64,            // 请求时间戳
+    pub request_id: String,        // 请求唯一标识
+}
+
+// 连接创建确认数据结构
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ConnectionCreateConfirmation {
+    pub request_id: String,              // 对应的请求ID
+    pub success: bool,                   // 创建是否成功
+    pub created_connection_id: Option<String>, // 创建成功的连接ID
+    pub from_node_id: Option<String>,    // 起始节点ID
+    pub to_node_id: Option<String>,      // 目标节点ID
+    pub connection_type: Option<String>, // 连接类型
     pub error_message: Option<String>,   // 错误信息（如果失败）
     pub timestamp: f64,                  // 确认时间戳
 }
@@ -263,6 +289,32 @@ pub fn call_js_connection_delete_request_callback(delete_request: ConnectionDele
             }
         } else {
             log::warn!("WASM: Connection delete request 回调尚未注册。");
+        }
+    });
+}
+
+// 连接创建请求回调函数
+#[cfg(target_arch = "wasm32")]
+pub fn call_js_connection_create_request_callback(create_request: ConnectionCreateRequest) {
+    CONNECTION_CREATE_REQUEST_CALLBACK.with(|callback_cell| {
+        if let Some(js_function) = callback_cell.borrow().as_ref() {
+            // 将连接创建请求数据转换为 JsValue
+            let js_value = match serde_wasm_bindgen::to_value(&create_request) {
+                Ok(val) => val,
+                Err(e) => {
+                    log::error!("WASM: 连接创建请求数据序列化失败: {:?}", e);
+                    return;
+                }
+            };
+
+            if let Err(e) = js_function.call1(&JsValue::NULL, &js_value) {
+                log::error!("WASM: 调用 connection create request 回调失败: {:?}", e);
+            } else {
+                log::info!("WASM: 成功发送连接创建请求回调，从节点 {} 到节点 {}，类型: {}",
+                    create_request.from_node_id, create_request.to_node_id, create_request.connection_type);
+            }
+        } else {
+            log::warn!("WASM: Connection create request 回调尚未注册。");
         }
     });
 }
@@ -532,16 +584,17 @@ impl ApplicationHandler<UserCommand> for App {
                     if mouse_button_state.is_pressed() {
                         debug!("Left mouse button PRESSED");
                         // Check interaction manager mode AFTER processing interaction system
-                        // If we're not in dragging mode, we can pan the camera
+                        // If we're not in node dragging mode, we can pan the camera
+                        // Canvas dragging should work in both Normal mode and ConnectionMode
                         let should_start_panning = state.interaction_manager.mode != crate::interaction::InteractionMode::Dragging;
 
                         if should_start_panning {
-                            debug!("Starting camera PAN");
+                            debug!("Starting camera PAN (current_mode: {:?})", state.interaction_manager.mode);
                             state.camera.start_panning(state.mouse_current_pos_screen);
                             state.camera_needs_update = true;
                             needs_redraw = true;
                         } else {
-                            debug!("NOT starting pan - we're in dragging mode");
+                            debug!("NOT starting pan - we're in node dragging mode");
                         }
 
                         if let Some(hit_result) = hit_result {
@@ -560,9 +613,9 @@ impl ApplicationHandler<UserCommand> for App {
                 state.mouse_current_pos_screen = screen_pos;
 
                 // Skip expensive hover updates during dragging operations for better performance
+                // Allow hover updates in ConnectionMode since we need to detect nodes for connection creation
                 let should_skip_hover = state.is_mouse_left_pressed &&
-                    (state.interaction_manager.mode == crate::interaction::InteractionMode::Dragging ||
-                     state.interaction_manager.mode == crate::interaction::InteractionMode::Normal);
+                    state.interaction_manager.mode == crate::interaction::InteractionMode::Dragging;
 
                 // Skip cursor debug logging during dragging for better performance
                 if !should_skip_hover {
@@ -805,6 +858,17 @@ impl WasmApi {
         Ok(())
     }
 
+    // Register connection create request callback
+    #[wasm_bindgen(js_name = registerConnectionCreateRequestCallback)]
+    pub fn register_connection_create_request_callback(&self, callback: Function) -> Result<(), JsValue> {
+        CONNECTION_CREATE_REQUEST_CALLBACK.with(|callback_cell| {
+            *callback_cell.borrow_mut() = Some(callback);
+        });
+
+        log::info!("WASM: Connection create request callback registered successfully.");
+        Ok(())
+    }
+
     // Handle connection delete confirmation from Vue (simulating backend response)
     #[wasm_bindgen(js_name = confirmConnectionDeletion)]
     pub fn confirm_connection_deletion(&self, confirmation: JsValue) -> Result<(), JsValue> {
@@ -833,6 +897,39 @@ impl WasmApi {
         }
 
         log::info!("WASM: Connection deletion confirmation processed for request {}", request_id_for_log);
+        Ok(())
+    }
+
+    // Handle connection creation confirmation from Vue (simulating backend response)
+    #[wasm_bindgen(js_name = confirmConnectionCreation)]
+    pub fn confirm_connection_creation(&self, confirmation: JsValue) -> Result<(), JsValue> {
+        // 将 JsValue 转换为 ConnectionCreateConfirmation
+        let create_confirmation: ConnectionCreateConfirmation = match serde_wasm_bindgen::from_value(confirmation) {
+            Ok(conf) => conf,
+            Err(e) => {
+                return Err(JsValue::from_str(&format!("Failed to parse connection create confirmation: {:?}", e)));
+            }
+        };
+
+        // 记录请求ID用于日志
+        let request_id_for_log = create_confirmation.request_id.clone();
+
+        // 发送连接创建确认命令到应用状态
+        let command = UserCommand::ConfirmConnectionCreation {
+            request_id: create_confirmation.request_id,
+            success: create_confirmation.success,
+            created_connection_id: create_confirmation.created_connection_id,
+            from_node_id: create_confirmation.from_node_id,
+            to_node_id: create_confirmation.to_node_id,
+            connection_type: create_confirmation.connection_type,
+            error_message: create_confirmation.error_message,
+        };
+
+        if self.proxy.send_event(command).is_err() {
+            return Err(JsValue::from_str("Failed to send ConfirmConnectionCreation command."));
+        }
+
+        log::info!("WASM: Connection creation confirmation processed for request {}", request_id_for_log);
         Ok(())
     }
 
@@ -886,6 +983,58 @@ impl WasmApi {
         }
 
         Ok(())
+    }
+
+    // 切换连接模式的外部接口 - 供 Vue 直接调用
+    #[wasm_bindgen(js_name = setConnectionMode)]
+    pub fn set_connection_mode(&self, enabled: bool) -> Result<(), JsValue> {
+        let command = UserCommand::SetConnectionMode { enabled };
+
+        if self.proxy.send_event(command).is_err() {
+            return Err(JsValue::from_str("Failed to send SetConnectionMode command"));
+        }
+
+        log::info!("WASM: Connection mode {} request sent", if enabled { "enable" } else { "disable" });
+        Ok(())
+    }
+
+    // 创建连接的外部接口 - 供 Vue 直接调用
+    #[wasm_bindgen(js_name = createConnection)]
+    pub fn create_connection(
+        &self,
+        from_node_id: String,
+        to_node_id: String,
+        connection_type: u32,
+    ) -> Result<JsValue, JsValue> {
+        // 将 u32 转换为 ConnectionType
+        let connection_type_enum = crate::config::ConnectionType::from_u32(connection_type);
+        let request_id = format!("create_connection_{}", uuid::Uuid::new_v4().to_string());
+
+        let command = UserCommand::CreateConnection {
+            from_node_id,
+            to_node_id,
+            connection_type: connection_type_enum,
+            request_id: Some(request_id.clone()),
+        };
+
+        if self.proxy.send_event(command).is_err() {
+            let mut error_map = serde_json::Map::new();
+            error_map.insert("success".to_string(), serde_json::Value::Bool(false));
+            error_map.insert("error".to_string(), serde_json::Value::String("Failed to send CreateConnection command".to_string()));
+            error_map.insert("request_id".to_string(), serde_json::Value::String(request_id.clone()));
+
+            return serde_wasm_bindgen::to_value(&error_map)
+                .map_err(|e| JsValue::from_str(&format!("序列化错误: {}", e)));
+        }
+
+        // 立即返回成功响应，实际的连接创建将在后台处理
+        let mut result_map = serde_json::Map::new();
+        result_map.insert("success".to_string(), serde_json::Value::Bool(true));
+        result_map.insert("request_id".to_string(), serde_json::Value::String(request_id.clone()));
+        result_map.insert("message".to_string(), serde_json::Value::String("Connection creation request sent".to_string()));
+
+        serde_wasm_bindgen::to_value(&result_map)
+            .map_err(|e| JsValue::from_str(&format!("序列化错误: {}", e)))
     }
 
     // 创建节点的外部接口 - 供 Vue 直接调用

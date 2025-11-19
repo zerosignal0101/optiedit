@@ -21,6 +21,9 @@ use crate::interaction::mouse_handler::MouseHandler;
 use crate::interaction::keyboard_handler::KeyboardHandler;
 use crate::interaction::selection::{SelectionState, SelectionMode};
 
+#[cfg(target_arch = "wasm32")]
+use crate::ConnectionCreateRequest;
+
 
 pub struct State {
     pub surface: wgpu::Surface<'static>,
@@ -376,6 +379,39 @@ impl State {
 
                 log::info!("Recorded initial positions for {} dragged elements",
                     self.interaction_manager.dragged_elements_initial_positions.len());
+            }
+        }
+
+        // Handle connection mode: check if a connection was completed
+        #[cfg(target_arch = "wasm32")]
+        {
+            use crate::config::ConnectionType;
+
+            // Check if we have a finished connection to process
+            if matches!(button, winit::event::MouseButton::Left) && !state.is_pressed() {
+                // This is a mouse release, check if we have a completed connection
+                if let Some((from_node_id, to_node_id)) = self.interaction_manager.get_completed_connection() {
+                    // 生成请求ID
+                    let request_id = format!("create_connection_{}", uuid::Uuid::new_v4().to_string());
+
+                    // 创建连接创建请求
+                    let connection_request = ConnectionCreateRequest {
+                        from_node_id: from_node_id.clone(),
+                        to_node_id: to_node_id.clone(),
+                        connection_type: "directed".to_string(), // 默认为有向连接
+                        timestamp: js_sys::Date::now(),
+                        request_id: request_id.clone(),
+                    };
+
+                    // 调用 JS 回调通知 Vue 显示连接创建确认对话框
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        use crate::{ConnectionCreateRequest, call_js_connection_create_request_callback};
+                        call_js_connection_create_request_callback(connection_request);
+                    }
+
+                    log::info!("Connection creation request sent: {} -> {}, request_id: {}", from_node_id, to_node_id, request_id);
+                }
             }
         }
 

@@ -340,7 +340,7 @@ impl State {
 
         if had_drag_end {
             if let Some(snapshot) = dragged_elements_snapshot {
-                log::info!("DRAG END: Processing with {} dragged elements from pre-release snapshot", snapshot.len());
+                log::debug!("DRAG END: Processing with {} dragged elements from pre-release snapshot", snapshot.len());
 
                 if !snapshot.is_empty() {
                     // Temporarily restore the dragged elements for processing
@@ -350,7 +350,7 @@ impl State {
                     // Restore the current state (which should be empty after processing)
                     self.interaction_manager.dragged_elements = original_dragged;
                 } else {
-                    log::info!("DRAG END: No dragged elements to process - snapshot was empty");
+                    log::debug!("DRAG END: No dragged elements to process - snapshot was empty");
                 }
             } else {
                 log::info!("DRAG END: No snapshot available - this shouldn't happen on mouse release");
@@ -363,7 +363,7 @@ impl State {
         // Handle drag start - record initial positions
         if button == winit::event::MouseButton::Left && state == winit::event::ElementState::Pressed {
             if self.interaction_manager.mode == crate::interaction::InteractionMode::Dragging {
-                log::info!("Drag started with {} elements", self.interaction_manager.dragged_elements.len());
+                log::debug!("Drag started with {} elements", self.interaction_manager.dragged_elements.len());
 
                 // 记录被拖拽节点的初始位置
                 let elements = self.get_current_elements();
@@ -377,7 +377,7 @@ impl State {
                     }
                 }
 
-                log::info!("Recorded initial positions for {} dragged elements",
+                log::debug!("Recorded initial positions for {} dragged elements",
                     self.interaction_manager.dragged_elements_initial_positions.len());
             }
         }
@@ -563,13 +563,13 @@ impl State {
         for change in changes {
             match change {
                 crate::interaction::selection::SelectionChange::NodeSelected(node_id) => {
-                    log::info!("Node selected: {}", node_id);
+                    log::debug!("Node selected: {}", node_id);
                     self.update_node_visual_state(&node_id, crate::config::NodeState::Selected);
                     #[cfg(target_arch = "wasm32")]
                     crate::call_js_node_selected_callback(node_id);
                 }
                 crate::interaction::selection::SelectionChange::NodeDeselected(node_id) => {
-                    log::info!("Node deselected: {}", node_id);
+                    log::debug!("Node deselected: {}", node_id);
                     self.update_node_visual_state(&node_id, crate::config::NodeState::Normal);
 
                     // 触发 WASM 回调通知节点取消选择
@@ -579,13 +579,13 @@ impl State {
                     }
                 }
                 crate::interaction::selection::SelectionChange::ConnectionSelected(conn_id) => {
-                    log::info!("Connection selected: {}", conn_id);
+                    log::debug!("Connection selected: {}", conn_id);
                 }
                 crate::interaction::selection::SelectionChange::ConnectionDeselected(conn_id) => {
-                    log::info!("Connection deselected: {}", conn_id);
+                    log::debug!("Connection deselected: {}", conn_id);
                 }
                 crate::interaction::selection::SelectionChange::AllCleared => {
-                    log::info!("Selection cleared");
+                    log::debug!("Selection cleared");
                     self.clear_all_visual_selection();
 
                     // 触发 WASM 回调通知清空所有选择
@@ -694,11 +694,11 @@ impl State {
     /// 处理拖拽结束事件，收集移动的节点信息并触发回调
     fn process_drag_end(&mut self) {
         if self.interaction_manager.dragged_elements.is_empty() {
-            log::info!("DRAG END: No dragged elements to process");
+            log::debug!("DRAG END: No dragged elements to process");
             return;
         }
 
-        log::info!("DRAG END: Processing drag end for {} elements", self.interaction_manager.dragged_elements.len());
+        log::debug!("DRAG END: Processing drag end for {} elements", self.interaction_manager.dragged_elements.len());
 
         #[cfg(target_arch = "wasm32")]
         {
@@ -709,7 +709,7 @@ impl State {
             let mut moved_nodes = Vec::new();
             let current_time = js_sys::Date::now();
 
-            log::info!("DRAG END: Current topology has {} elements", current_elements.len());
+            log::debug!("DRAG END: Current topology has {} elements", current_elements.len());
 
             // 遍历所有被拖拽的节点
             for node_id in &self.interaction_manager.dragged_elements {
@@ -722,7 +722,7 @@ impl State {
                         // 检查位置是否真的发生了变化
                         let distance = (current_pos - *initial_pos).length();
 
-                        log::info!("DRAG END: Node {} moved {:.2} pixels", node_id, distance);
+                        log::debug!("DRAG END: Node {} moved {:.2} pixels", node_id, distance);
 
                         if distance > 0.1 { // 只有位置变化超过阈值才认为是有效移动
                             let moved_data = NodeMovedData {
@@ -746,7 +746,7 @@ impl State {
                 }
             }
 
-            log::info!("DRAG END: Total moved_nodes: {}", moved_nodes.len());
+            log::debug!("DRAG END: Total moved_nodes: {}", moved_nodes.len());
 
             if !moved_nodes.is_empty() {
                 // 创建批量移动数据
@@ -755,12 +755,12 @@ impl State {
                     timestamp: current_time,
                 };
 
-                log::info!("DRAG END: Sending WASM callback for {} nodes", batch_data.moved_nodes.len());
+                log::debug!("DRAG END: Sending WASM callback for {} nodes", batch_data.moved_nodes.len());
 
                 // 触发 WASM 回调
                 call_js_nodes_moved_callback(batch_data);
             } else {
-                log::info!("DRAG END: No nodes moved significant distance, no callback sent");
+                log::debug!("DRAG END: No nodes moved significant distance, no callback sent");
             }
         }
 
@@ -768,6 +768,6 @@ impl State {
         self.interaction_manager.dragged_elements.clear();
         self.interaction_manager.dragged_elements_initial_positions.clear();
 
-        log::info!("DRAG END: Cleanup completed");
+        log::debug!("DRAG END: Cleanup completed");
     }
 }

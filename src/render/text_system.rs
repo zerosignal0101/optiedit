@@ -207,7 +207,7 @@ impl TopologyTextSystem {
         // Only update text buffers when significant changes occur
         if needs_update {
             // Calculate font size once for all visible elements (since it only depends on zoom)
-            let target_base_font_size_world = 6.0;
+            let target_base_font_size_world = 2.0;
             let actual_font_size_screen = target_base_font_size_world * camera.zoom * (self.resolution.1 as f32 / 2.0);
             let clamped_font_size = actual_font_size_screen.clamp(8.0, 24.0);
 

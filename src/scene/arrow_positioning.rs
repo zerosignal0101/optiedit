@@ -1,7 +1,7 @@
 // Node edge intersection calculations for arrow positioning
 // This module provides algorithms to calculate where connection lines intersect with node boundaries
 
-use crate::config::{NodeType, ColorTheme, ConnectionType};
+use crate::config::{NodeType, ColorTheme, ConnectionType, get_arrow_config};
 use crate::scene::element::ElementData;
 
 /// Arrow positioning information
@@ -116,9 +116,10 @@ fn calculate_arrow_towards_node(
     };
 
     // Calculate arrow base position: ensure it's outside the node
-    // Use a larger offset to account for different node sizes
+    // Use configuration-based offset for consistent arrow positioning
     let node_radius = target_width.max(target_height) * 0.5;
-    let arrow_base_offset = node_radius + 15.0; // Distance from node center for arrow base
+    let arrow_config = get_arrow_config();
+    let arrow_base_offset = node_radius + arrow_config.bidirectional_offset;
     let arrow_base_point = (
         target_pos.0 - normalized_direction.0 * arrow_base_offset,
         target_pos.1 - normalized_direction.1 * arrow_base_offset,
@@ -132,10 +133,11 @@ fn calculate_arrow_towards_node(
 
     if let Some(edge_point) = target_intersection {
         // Arrow points FROM outside TO target node edge
-        // Tip should be on the node edge, base should be a fixed distance away from tip
+        // Tip should be on the node edge, base should be a configured distance away from tip
         let tip_pos = edge_point;
-        let arrow_length = 12.0; // Fixed arrow length
-        let direction_away_from_node = normalize_direction(tip_pos, arrow_base_point);
+        let arrow_config = get_arrow_config();
+        let arrow_length = arrow_config.bidirectional_length;
+        let direction_away_from_node: (f32, f32) = normalize_direction(tip_pos, arrow_base_point);
         let base_pos = (
             tip_pos.0 + direction_away_from_node.0 * arrow_length,
             tip_pos.1 + direction_away_from_node.1 * arrow_length,
@@ -279,7 +281,8 @@ fn calculate_arrow_base_position(
     opposite_position: (f32, f32),
 ) -> (f32, f32) {
     let direction = normalize_direction(tip_position, opposite_position);
-    let arrow_offset = 12.0; // Distance from tip to base
+    let arrow_config = get_arrow_config();
+    let arrow_offset = arrow_config.unidirectional_offset; // Distance from tip to base
 
     (
         tip_position.0 + direction.0 * arrow_offset,

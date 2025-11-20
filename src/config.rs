@@ -99,8 +99,8 @@ pub struct GridConfig {
 impl Default for GridConfig {
     fn default() -> Self {
         Self {
-            small_step: 50.0,
-            large_step: 200.0,
+            small_step: 20.0,
+            large_step: 100.0,
             range: 4000.0,
         }
     }
@@ -129,6 +129,78 @@ impl GridConfig {
     /// Get the total number of indices for drawing
     pub fn total_indices(&self) -> u32 {
         self.total_lines() * 2 // Each line has 2 vertices
+    }
+}
+
+/// Arrow rendering configuration for consistent arrow sizing and positioning
+#[derive(Debug, Clone)]
+pub struct ArrowConfig {
+    /// Base size of arrow triangles (controls width of arrow base)
+    pub base_size: f32,
+    /// Length of arrow from tip to base for bidirectional arrows
+    pub bidirectional_length: f32,
+    /// Length of arrow from tip to base for unidirectional arrows
+    pub unidirectional_length: f32,
+    /// Distance from node edge to arrow base for bidirectional arrows
+    pub bidirectional_offset: f32,
+    /// Distance from node edge to arrow base for unidirectional arrows
+    pub unidirectional_offset: f32,
+    /// Default arrow size for connection rendering (fallback)
+    pub default_arrow_size: f32,
+    /// Maximum number of arrows that can be rendered
+    pub max_arrows: usize,
+}
+
+impl Default for ArrowConfig {
+    fn default() -> Self {
+        Self {
+            base_size: 4.0,                     // Width of arrow base (smaller for better proportions)
+            bidirectional_length: 4.0,         // Length for short bidirectional arrows
+            unidirectional_length: 4.0,       // Length for standard unidirectional arrows
+            bidirectional_offset: 4.0,        // Offset from node edge for bidirectional
+            unidirectional_offset: 4.0,        // Offset from node edge for unidirectional (longer for better shape)
+            default_arrow_size: 4.0,          // Default size for connection vertex
+            max_arrows: 10000,                 // Maximum arrows in buffer
+        }
+    }
+}
+
+impl ArrowConfig {
+    /// Create a new arrow configuration with custom parameters
+    pub fn new(
+        base_size: f32,
+        bidirectional_length: f32,
+        unidirectional_length: f32,
+        bidirectional_offset: f32,
+        unidirectional_offset: f32,
+    ) -> Self {
+        Self {
+            base_size,
+            bidirectional_length,
+            unidirectional_length,
+            bidirectional_offset,
+            unidirectional_offset,
+            default_arrow_size: base_size,
+            max_arrows: 10000,
+        }
+    }
+
+    /// Get arrow length based on connection type
+    pub fn get_arrow_length(&self, connection_type: ConnectionType) -> f32 {
+        match connection_type {
+            ConnectionType::Bidirectional => self.bidirectional_length,
+            ConnectionType::Directed => self.unidirectional_length,
+            ConnectionType::Undirected => 0.0, // No arrows for undirected
+        }
+    }
+
+    /// Get arrow offset based on connection type
+    pub fn get_arrow_offset(&self, connection_type: ConnectionType) -> f32 {
+        match connection_type {
+            ConnectionType::Bidirectional => self.bidirectional_offset,
+            ConnectionType::Directed => self.unidirectional_offset,
+            ConnectionType::Undirected => 0.0, // No arrows for undirected
+        }
     }
 }
 
@@ -304,12 +376,12 @@ impl ColorTheme {
 
     pub fn get_node_size(node_type: NodeType) -> (f32, f32) {
         match node_type {
-            NodeType::Transceiver => (36.0, 36.0),    // Radius 18px
-            NodeType::Roadm => (48.0, 48.0),         // Radius 24px
-            NodeType::Edfa => (32.0, 24.0),          // 32×24px
-            NodeType::Fiber => (28.0, 18.0),         // 28×18px
-            NodeType::RamanFiber => (30.0, 30.0),    // Default size
-            NodeType::Fused => (24.0, 24.0),         // Radius 12px
+            NodeType::Transceiver => (9.0, 9.0),     // 36.0/4 = 9.0
+            NodeType::Roadm => (12.0, 12.0),         // 48.0/4 = 12.0
+            NodeType::Edfa => (8.0, 6.0),            // 32.0/4 = 8.0, 24.0/4 = 6.0
+            NodeType::Fiber => (7.0, 4.5),           // 28.0/4 = 7.0, 18.0/4 = 4.5
+            NodeType::RamanFiber => (7.5, 7.5),      // 30.0/4 = 7.5
+            NodeType::Fused => (6.0, 6.0),           // 24.0/4 = 6.0
         }
     }
 
@@ -322,8 +394,8 @@ impl ColorTheme {
 
     pub fn get_text_size(node_type: NodeType) -> f32 {
         match node_type {
-            NodeType::Fiber => 10.0,  // Fiber has font size 10px
-            _ => 12.0,                // Default font size
+            NodeType::Fiber => 2.0,
+            _ => 5.0,                // Default font size
         }
     }
 
@@ -399,6 +471,7 @@ impl std::convert::TryFrom<u32> for NodeType {
 pub struct AppConfig {
     pub grid: GridConfig,
     pub theme: Theme,
+    pub arrows: ArrowConfig,
 }
 
 impl Default for AppConfig {
@@ -406,6 +479,7 @@ impl Default for AppConfig {
         Self {
             grid: GridConfig::default(),
             theme: Theme::Dark,
+            arrows: ArrowConfig::default(),
         }
     }
 }
@@ -421,6 +495,7 @@ impl AppConfig {
         Self {
             grid: grid_config,
             theme: Theme::Dark,
+            arrows: ArrowConfig::default(),
         }
     }
 
@@ -429,6 +504,7 @@ impl AppConfig {
         Self {
             grid: GridConfig::default(),
             theme,
+            arrows: ArrowConfig::default(),
         }
     }
 
@@ -437,6 +513,25 @@ impl AppConfig {
         Self {
             grid: grid_config,
             theme,
+            arrows: ArrowConfig::default(),
+        }
+    }
+
+    /// Create a configuration with custom arrow settings
+    pub fn with_arrows(arrow_config: ArrowConfig) -> Self {
+        Self {
+            grid: GridConfig::default(),
+            theme: Theme::Dark,
+            arrows: arrow_config,
+        }
+    }
+
+    /// Create a configuration with all custom settings
+    pub fn with_all(grid_config: GridConfig, theme: Theme, arrow_config: ArrowConfig) -> Self {
+        Self {
+            grid: grid_config,
+            theme,
+            arrows: arrow_config,
         }
     }
 
@@ -472,4 +567,9 @@ pub fn get_grid_config() -> GridConfig {
 /// Get the color theme from the global config
 pub fn get_color_theme() -> ColorTheme {
     get_config().get_color_theme()
+}
+
+/// Get the arrow configuration from the global config
+pub fn get_arrow_config() -> ArrowConfig {
+    get_config().arrows
 }

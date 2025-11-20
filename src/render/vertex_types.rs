@@ -299,7 +299,7 @@ pub const CONNECTION_VERTEX_BUFFER_LAYOUT: wgpu::VertexBufferLayout<'_> = wgpu::
 // Constants for rendering
 pub const MAX_NODES: usize = 2000;
 pub const MAX_CONNECTIONS: usize = 5000;
-pub const MAX_ARROWS: usize = 10000; // Each connection can have up to 2 arrows
+// Note: MAX_ARROWS is now configurable via ArrowConfig in config.rs
 
 // Arrow rendering vertex types for independent arrow rendering system
 
@@ -363,7 +363,7 @@ pub struct ArrowInstance {
     pub base_position: [f32; 2],   // Arrow base position (slightly away from node)
     pub direction: [f32; 2],       // Normalized direction vector
     pub color: [f32; 4],           // Arrow color
-    pub size: f32,                 // Arrow size (width and length)
+    pub width: f32,                // Arrow base width
     pub connection_id: u32,        // Associated connection ID
     pub arrow_type: u32,           // Arrow type: 0=start, 1=end, 2=both
     _padding: u32,                 // Padding for 16-byte alignment
@@ -376,7 +376,7 @@ impl ArrowInstance {
         base_x: f32,
         base_y: f32,
         color: Color,
-        size: f32,
+        width: f32,
         connection_id: u32,
         arrow_type: u32,
     ) -> Self {
@@ -394,13 +394,13 @@ impl ArrowInstance {
             [0.0, 0.0]
         };
 
-        
+
         Self {
             tip_position: tip,
             base_position: base,
             direction: normalized_dir,
             color,
-            size,
+            width,
             connection_id,
             arrow_type,
             _padding: 0,
@@ -409,11 +409,14 @@ impl ArrowInstance {
 
     // Generate triangle vertices for this arrow instance
     pub fn generate_vertices(&self) -> [ArrowVertex; 3] {
-        // Calculate perpendicular vector for arrow width
+        // The tip_position and base_position are already correctly calculated
+        // by arrow_positioning.rs. We just need to create the triangle vertices.
+
+        // Calculate perpendicular vector to the arrow direction for width
         let perp = [-self.direction[1], self.direction[0]];
 
         // Arrow triangle vertices
-        // 1. Tip point
+        // 1. Tip point - exactly at the calculated tip position
         let v1 = ArrowVertex::new(
             self.tip_position[0],
             self.tip_position[1],
@@ -422,19 +425,20 @@ impl ArrowInstance {
             self.arrow_type,
         );
 
-        // 2. Base left corner
+        // 2. Base left corner - base position shifted perpendicular by half width
+        let half_width = self.width * 0.5;
         let v2 = ArrowVertex::new(
-            self.base_position[0] + perp[0] * self.size * 0.5,
-            self.base_position[1] + perp[1] * self.size * 0.5,
+            self.base_position[0] + perp[0] * half_width,
+            self.base_position[1] + perp[1] * half_width,
             bevy_color::Color::srgb(self.color[0], self.color[1], self.color[2]),
             self.connection_id,
             self.arrow_type,
         );
 
-        // 3. Base right corner
+        // 3. Base right corner - base position shifted perpendicular by half width in opposite direction
         let v3 = ArrowVertex::new(
-            self.base_position[0] - perp[0] * self.size * 0.5,
-            self.base_position[1] - perp[1] * self.size * 0.5,
+            self.base_position[0] - perp[0] * half_width,
+            self.base_position[1] - perp[1] * half_width,
             bevy_color::Color::srgb(self.color[0], self.color[1], self.color[2]),
             self.connection_id,
             self.arrow_type,

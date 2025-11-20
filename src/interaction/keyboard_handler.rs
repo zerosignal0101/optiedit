@@ -23,7 +23,6 @@ pub enum ShortcutAction {
     ZoomOut,
     ZoomReset,
     ToggleGrid,
-    ToggleTheme,
     Custom(UserCommand),
 }
 
@@ -57,7 +56,6 @@ impl KeyboardHandler {
         shortcuts.insert((KeyCode::Minus, true, false), ShortcutAction::ZoomOut); // Ctrl+-
         shortcuts.insert((KeyCode::Digit0, true, false), ShortcutAction::ZoomReset); // Ctrl+0
         shortcuts.insert((KeyCode::KeyG, false, false), ShortcutAction::ToggleGrid);
-        shortcuts.insert((KeyCode::KeyT, true, false), ShortcutAction::ToggleTheme);
 
         Self { shortcuts }
     }
@@ -186,11 +184,6 @@ impl KeyboardHandler {
             ShortcutAction::ToggleGrid => {
                 info!("Toggle grid requested");
                 // TODO: Implement grid toggle
-            }
-
-            ShortcutAction::ToggleTheme => {
-                info!("Toggle theme requested");
-                commands.push(UserCommand::ToggleTheme);
             }
 
             ShortcutAction::Custom(cmd) => {

@@ -136,7 +136,7 @@ impl Camera {
 
     /// 重置缩放到默认值
     pub fn reset_zoom(&mut self) {
-        self.zoom = 1.0;
+        self.zoom = 0.01;
     }
 
     /// 直接通过世界坐标向量平移相机

@@ -7,7 +7,7 @@ use crate::camera::Camera;
 use crate::render::pipelines::{TopologyRenderPipelines, Uniforms};
 use crate::render::vertex_types::{NodeVertex, ConnectionVertex, ArrowInstance, ArrowVertex};
 use crate::render::text_system::TopologyTextSystem;
-use crate::config::{ColorTheme, NodeType, NodeState, get_grid_config, get_color_theme, ConnectionType};
+use crate::config::{ColorTheme, NodeType, NodeState, get_grid_config, get_color_theme, get_arrow_config, ConnectionType};
 use crate::scene::network::FullTopologyData;
 use crate::scene::element::ElementData;
 use crate::scene::arrow_positioning::calculate_arrow_positions;
@@ -149,7 +149,7 @@ impl TopologyRenderer {
             let size = ColorTheme::get_node_size(node_type);
             let z_index = ColorTheme::get_node_z_index(node_type);
             let border_width = match node_type {
-                NodeType::Edfa => 2.0,
+                NodeType::Edfa => 1.0,
                 _ => 0.0,
             };
 
@@ -193,10 +193,10 @@ impl TopologyRenderer {
                 end_x,
                 end_y,
                 get_color_theme().connection_normal,
-                8.0,  // Line width
+                2.0,  // Line width
                 0,    // Normal state
                 connection_type as u32,
-                15.0, // Arrow size
+                2.0, // Arrow size
             ));
         }
     }
@@ -239,13 +239,14 @@ impl TopologyRenderer {
                         ConnectionType::Undirected => continue, // No arrows for undirected
                     };
 
+                    let arrow_config = get_arrow_config();
                     let arrow_instance = ArrowInstance::new(
                         arrow_pos.tip_position.0,
                         arrow_pos.tip_position.1,
                         arrow_pos.base_position.0,
                         arrow_pos.base_position.1,
                         get_color_theme().connection_normal,
-                        15.0, // Arrow size
+                        arrow_config.base_size,
                         connection_id as u32,
                         arrow_type,
                     );
@@ -347,7 +348,7 @@ impl TopologyRenderer {
                 arrow_pos.base_position.0,
                 arrow_pos.base_position.1,
                 get_color_theme().connection_normal,
-                15.0, // Arrow size
+                1.0, // Arrow size
                 connection_id,
                 arrow_type,
             );
@@ -442,16 +443,17 @@ impl TopologyRenderer {
                 let (start_x, start_y, _, _) = from_node;
                 let (end_x, end_y, _, _) = to_node;
 
+                let arrow_config = get_arrow_config();
                 self.connections.push(ConnectionVertex::with_direction(
                     *start_x,
                     *start_y,
                     *end_x,
                     *end_y,
                     get_color_theme().connection_normal,
-                    8.0,  // Line width
+                    2.0,  // Line width
                     0,    // Normal state
                     *connection_type as u32,
-                    15.0, // Arrow size
+                    arrow_config.default_arrow_size,
                 ));
             }
         }
@@ -610,13 +612,14 @@ impl TopologyRenderer {
                                  arrow_index, arrow_pos.tip_position.0, arrow_pos.tip_position.1,
                                  arrow_pos.base_position.0, arrow_pos.base_position.1, arrow_type);
 
+                        let arrow_config = get_arrow_config();
                         let arrow_instance = ArrowInstance::new(
                             arrow_pos.tip_position.0,
                             arrow_pos.tip_position.1,
                             arrow_pos.base_position.0,
                             arrow_pos.base_position.1,
                             get_color_theme().connection_normal,
-                            15.0, // Arrow size
+                            arrow_config.base_size,
                             connection_id as u32,
                             arrow_type,
                         );

@@ -97,18 +97,6 @@ pub struct NodeDeleteRequest {
     pub request_id: String,    // 请求唯一标识
 }
 
-// 节点删除确认数据结构
-#[cfg(target_arch = "wasm32")]
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct NodeDeleteConfirmation {
-    pub request_id: String,           // 对应的请求ID
-    pub success: bool,                // 删除是否成功
-    pub deleted_node_ids: Vec<String>, // 实际删除成功的节点ID
-    pub failed_node_ids: Vec<String>, // 删除失败的节点ID
-    pub error_message: Option<String>, // 错误信息（如果失败）
-    pub timestamp: f64,               // 确认时间戳
-}
-
 // 节点创建请求数据结构
 #[cfg(target_arch = "wasm32")]
 #[derive(Serialize, Clone, Debug)]
@@ -168,14 +156,9 @@ pub struct ConnectionCreateRequest {
 #[cfg(target_arch = "wasm32")]
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ConnectionCreateConfirmation {
-    pub request_id: String,              // 对应的请求ID
-    pub success: bool,                   // 创建是否成功
     pub created_connection_id: Option<String>, // 创建成功的连接ID
     pub from_node_id: Option<String>,    // 起始节点ID
     pub to_node_id: Option<String>,      // 目标节点ID
-    pub connection_type: Option<String>, // 连接类型
-    pub error_message: Option<String>,   // 错误信息（如果失败）
-    pub timestamp: f64,                  // 确认时间戳
 }
 
 // 右键菜单请求数据结构
@@ -188,16 +171,6 @@ pub struct ContextMenuRequest {
     pub target_element_id: Option<String>, // 目标元素ID（如果右键点击的是元素）
     pub selected_elements: Vec<String>, // 当前选中的元素ID列表
     pub timestamp: f64,                 // 请求时间戳
-}
-
-// 菜单项选择数据结构
-#[cfg(target_arch = "wasm32")]
-#[derive(Deserialize, Clone, Debug)]
-pub struct MenuActionSelection {
-    pub action: String,                 // 选择的动作: "add_node", "delete_node", "edit_properties" 等
-    pub action_data: Option<serde_json::Value>, // 动作相关数据（如节点类型等）
-    pub context_info: ContextMenuRequest, // 原始上下文信息
-    pub timestamp: f64,                 // 选择时间戳
 }
 
 // 从 Rust 触发 JS 回调的辅助函数 - 增强版本
@@ -788,7 +761,7 @@ impl WasmApi {
             *callback_cell.borrow_mut() = Some(callback);
         });
 
-        log::info!("WASM: Node selected callback registered successfully.");
+        log::debug!("WASM: Node selected callback registered successfully.");
         Ok(())
     }
 
@@ -801,7 +774,7 @@ impl WasmApi {
             *callback_cell.borrow_mut() = Some(callback);
         });
 
-        log::info!("WASM: Nodes moved callback registered successfully.");
+        log::debug!("WASM: Nodes moved callback registered successfully.");
         Ok(())
     }
 
@@ -812,38 +785,22 @@ impl WasmApi {
             *callback_cell.borrow_mut() = Some(callback);
         });
 
-        log::info!("WASM: Node delete request callback registered successfully.");
+        log::debug!("WASM: Node delete request callback registered successfully.");
         Ok(())
     }
 
     // Handle delete confirmation from Vue (simulating backend response)
     #[wasm_bindgen(js_name = confirmNodeDeletion)]
-    pub fn confirm_node_deletion(&self, confirmation: JsValue) -> Result<(), JsValue> {
-        // 将 JsValue 转换为 NodeDeleteConfirmation
-        let delete_confirmation: NodeDeleteConfirmation = match serde_wasm_bindgen::from_value(confirmation) {
-            Ok(conf) => conf,
-            Err(e) => {
-                return Err(JsValue::from_str(&format!("Failed to parse delete confirmation: {:?}", e)));
-            }
-        };
-
-        // 记录请求ID用于日志
-        let request_id_for_log = delete_confirmation.request_id.clone();
-
+    pub fn confirm_node_deletion(&self, deleted_node_id: String) -> Result<(), JsValue> {
         // 发送删除确认命令到应用状态
         let command = UserCommand::ConfirmNodeDeletion {
-            request_id: delete_confirmation.request_id,
-            success: delete_confirmation.success,
-            deleted_node_ids: delete_confirmation.deleted_node_ids,
-            failed_node_ids: delete_confirmation.failed_node_ids,
-            error_message: delete_confirmation.error_message,
+            deleted_node_id
         };
 
         if self.proxy.send_event(command).is_err() {
             return Err(JsValue::from_str("Failed to send ConfirmNodeDeletion command."));
         }
 
-        log::info!("WASM: Node deletion confirmation processed for request {}", request_id_for_log);
         Ok(())
     }
 
@@ -854,7 +811,7 @@ impl WasmApi {
             *callback_cell.borrow_mut() = Some(callback);
         });
 
-        log::info!("WASM: Connection delete request callback registered successfully.");
+        log::debug!("WASM: Connection delete request callback registered successfully.");
         Ok(())
     }
 
@@ -865,38 +822,22 @@ impl WasmApi {
             *callback_cell.borrow_mut() = Some(callback);
         });
 
-        log::info!("WASM: Connection create request callback registered successfully.");
+        log::debug!("WASM: Connection create request callback registered successfully.");
         Ok(())
     }
 
     // Handle connection delete confirmation from Vue (simulating backend response)
     #[wasm_bindgen(js_name = confirmConnectionDeletion)]
-    pub fn confirm_connection_deletion(&self, confirmation: JsValue) -> Result<(), JsValue> {
-        // 将 JsValue 转换为 ConnectionDeleteConfirmation
-        let delete_confirmation: ConnectionDeleteConfirmation = match serde_wasm_bindgen::from_value(confirmation) {
-            Ok(conf) => conf,
-            Err(e) => {
-                return Err(JsValue::from_str(&format!("Failed to parse connection delete confirmation: {:?}", e)));
-            }
-        };
-
-        // 记录请求ID用于日志
-        let request_id_for_log = delete_confirmation.request_id.clone();
-
+    pub fn confirm_connection_deletion(&self, deleted_connection_id: String) -> Result<(), JsValue> {
         // 发送连接删除确认命令到应用状态
         let command = UserCommand::ConfirmConnectionDeletion {
-            request_id: delete_confirmation.request_id,
-            success: delete_confirmation.success,
-            deleted_connection_ids: delete_confirmation.deleted_connection_ids,
-            failed_connection_ids: delete_confirmation.failed_connection_ids,
-            error_message: delete_confirmation.error_message,
+            deleted_connection_id
         };
 
         if self.proxy.send_event(command).is_err() {
             return Err(JsValue::from_str("Failed to send ConfirmConnectionDeletion command."));
         }
 
-        log::info!("WASM: Connection deletion confirmation processed for request {}", request_id_for_log);
         Ok(())
     }
 
@@ -911,25 +852,17 @@ impl WasmApi {
             }
         };
 
-        // 记录请求ID用于日志
-        let request_id_for_log = create_confirmation.request_id.clone();
-
         // 发送连接创建确认命令到应用状态
         let command = UserCommand::ConfirmConnectionCreation {
-            request_id: create_confirmation.request_id,
-            success: create_confirmation.success,
             created_connection_id: create_confirmation.created_connection_id,
             from_node_id: create_confirmation.from_node_id,
             to_node_id: create_confirmation.to_node_id,
-            connection_type: create_confirmation.connection_type,
-            error_message: create_confirmation.error_message,
         };
 
         if self.proxy.send_event(command).is_err() {
             return Err(JsValue::from_str("Failed to send ConfirmConnectionCreation command."));
         }
 
-        log::info!("WASM: Connection creation confirmation processed for request {}", request_id_for_log);
         Ok(())
     }
 
@@ -940,7 +873,7 @@ impl WasmApi {
             *callback_cell.borrow_mut() = Some(callback);
         });
 
-        log::info!("WASM: Context menu request callback registered successfully.");
+        log::debug!("WASM: Context menu request callback registered successfully.");
         Ok(())
     }
 
@@ -1009,7 +942,7 @@ impl WasmApi {
         let node_type_enum = config::ColorTheme::node_type_from_string(&node_type);
 
         // 解析传入的坐标，假设是屏幕坐标
-        let position_screen = cgmath::Vector2::new(x, y);
+        let position_world = cgmath::Vector2::new(x, y);
 
         // 获取或生成节点信息
         let node_name = name.unwrap_or_else(|| format!("{}_{}", node_type, uuid::Uuid::new_v4().to_string()[..8].to_string()));
@@ -1034,7 +967,7 @@ impl WasmApi {
 
         // 通过命令系统发送节点创建请求
         let command = UserCommand::CreateNode {
-            position_screen,
+            position_world,
             node_type: node_type_enum,
             element_data,
             request_id: Some(request_id.clone()),

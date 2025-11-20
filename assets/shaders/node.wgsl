@@ -17,34 +17,6 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
-// Calculate position along rectangle perimeter (0.0 to 1.0) for dashed animation
-// Starts from top-left corner and goes clockwise: top edge -> right edge -> bottom edge -> left edge
-fn calculate_rectangular_perimeter_progress(pos: vec2<f32>, half_size: vec2<f32>) -> f32 {
-    let perimeter = 2.0 * (half_size.x + half_size.y) * 2.0; // Total perimeter length
-    let top_length = half_size.x * 2.0;
-    let right_length = half_size.y * 2.0;
-    let bottom_length = half_size.x * 2.0;
-
-    // Normalize position to rectangle coordinates from center
-    let normalized_x = (pos.x + half_size.x) / (half_size.x * 2.0); // 0.0 (left) to 1.0 (right)
-    let normalized_y = (pos.y + half_size.y) / (half_size.y * 2.0); // 0.0 (top) to 1.0 (bottom)
-
-    // Determine which edge we're on and calculate progress
-    if (pos.y >= 0.0 && pos.x <= 0.0) {
-        // Top edge: from top-left to top-right
-        return normalized_x * 0.25;
-    } else if (pos.x >= 0.0 && pos.y <= 0.0) {
-        // Right edge: from top-right to bottom-right
-        return 0.25 + normalized_y * 0.25;
-    } else if (pos.y <= 0.0 && pos.x >= 0.0) {
-        // Bottom edge: from bottom-right to bottom-left (moving left)
-        return 0.5 + (1.0 - normalized_x) * 0.25;
-    } else {
-        // Left edge: from bottom-left to top-left (moving up)
-        return 0.75 + (1.0 - normalized_y) * 0.25;
-    }
-}
-
 // Vertex attributes for node instances
 struct NodeInstance {
     position: vec2<f32>,
@@ -156,7 +128,7 @@ fn fs_node(input: VertexOutput) -> @location(0) vec4<f32> {
     // Selected effect - dashed outline for both circles and rectangles
     if (input.state == 2u) {
         let time = uniforms.time;
-        let border_width = 4.0;
+        let border_width = 1.0;
 
         if (is_circle) {
             let radius = input.size.x * 0.5;

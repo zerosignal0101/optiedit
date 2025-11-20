@@ -3,7 +3,7 @@
 
 use crate::render::vertex_types::*;
 use crate::render::shaders::ShaderLibrary;
-use crate::config::{get_grid_config, get_color_theme};
+use crate::config::{get_grid_config, get_color_theme, get_arrow_config};
 use wgpu::*;
 
 #[repr(C)]
@@ -234,17 +234,18 @@ impl TopologyRenderPipelines {
             &uniform_bind_group_layout,
         );
 
-        // Create arrow buffers
+        // Create arrow buffers with dynamic sizing based on configuration
+        let arrow_config = get_arrow_config();
         let arrow_vertex_buffer = device.create_buffer(&BufferDescriptor {
             label: Some("Arrow Vertex Buffer"),
-            size: (std::mem::size_of::<ArrowVertex>() * MAX_ARROWS * 3) as BufferAddress, // 3 vertices per arrow
+            size: (std::mem::size_of::<ArrowVertex>() * arrow_config.max_arrows * 3) as BufferAddress, // 3 vertices per arrow
             usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let arrow_instance_buffer = device.create_buffer(&BufferDescriptor {
             label: Some("Arrow Instance Buffer"),
-            size: (std::mem::size_of::<ArrowInstance>() * MAX_ARROWS) as BufferAddress,
+            size: (std::mem::size_of::<ArrowInstance>() * arrow_config.max_arrows) as BufferAddress,
             usage: BufferUsages::VERTEX | BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });

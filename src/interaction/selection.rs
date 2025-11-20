@@ -224,14 +224,3 @@ impl SelectionState {
         point.y >= box_min.y && point.y <= box_max.y
     }
 }
-
-#[cfg(target_arch = "wasm32")]
-pub fn call_js_selection_changed_callback(selected_ids: Vec<String>) {
-    use crate::call_js_node_selected_callback;
-
-    // For now, call the existing callback for each selected node
-    // TODO: Update this to call a more comprehensive selection callback
-    for node_id in selected_ids {
-        call_js_node_selected_callback(node_id);
-    }
-}

@@ -202,14 +202,24 @@ impl State {
 
     pub fn load_topology_data(&mut self, topology_json: &str) -> anyhow::Result<()> {
         let topology: FullTopologyData = serde_json::from_str(topology_json)?;
-        self.topology_renderer.load_topology(topology, &self.device);
-        Ok(())
-    }
 
-    pub fn load_sample_topology(&mut self) -> anyhow::Result<()> {
-        // Load the sample pan_europe_network.json
-        let sample_json = include_str!("../assets/data/pan_europe_network.json");
-        self.load_topology_data(sample_json)
+        // 先加载拓扑数据
+        self.topology_renderer.load_topology(topology.clone(), &self.device);
+
+        // 计算拓扑边界并自动调整相机视角
+        if let Some((bounds_min, bounds_max)) = topology.calculate_bounds() {
+            // 使用适当的填充空间，让拓扑不会紧贴屏幕边缘
+            let padding = 50.0; // 50个世界坐标单位的填充
+            self.camera.fit_to_bounds(bounds_min, bounds_max, padding);
+            self.camera_needs_update = true;
+
+            log::info!("Auto-fitted camera to topology bounds: min=({:.1}, {:.1}), max=({:.1}, {:.1})",
+                bounds_min.x, bounds_min.y, bounds_max.x, bounds_max.y);
+        } else {
+            log::warn!("No elements found in topology, using default camera position");
+        }
+
+        Ok(())
     }
 
     pub fn load_test_topology(&mut self) -> anyhow::Result<()> {

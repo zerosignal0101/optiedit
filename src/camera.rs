@@ -191,4 +191,52 @@ impl Camera {
 
         (Vec2::new(min_x, min_y), Vec2::new(max_x, max_y))
     }
+
+    /// 自动缩放并平移相机以适应指定的边界框
+    ///
+    /// # 参数
+    /// * `bounds_min` - 边界框的最小坐标 (左下角)
+    /// * `bounds_max` - 边界框的最大坐标 (右上角)
+    /// * `padding` - 边界框周围额外的填充空间 (世界坐标单位)
+    pub fn fit_to_bounds(&mut self, bounds_min: Vec2, bounds_max: Vec2, padding: f32) {
+        if self.viewport_size.x == 0.0 || self.viewport_size.y == 0.0 {
+            return;
+        }
+
+        // 添加填充
+        let padded_min = bounds_min - Vec2::new(padding, padding);
+        let padded_max = bounds_max + Vec2::new(padding, padding);
+
+        // 计算边界框的中心点
+        let center = (padded_min + padded_max) * 0.5;
+        self.position = center;
+
+        // 计算边界框的宽度和高度
+        let bounds_width = padded_max.x - padded_min.x;
+        let bounds_height = padded_max.y - padded_min.y;
+
+        // 处理空边界框的情况
+        if bounds_width <= 0.0 || bounds_height <= 0.0 {
+            return;
+        }
+
+        // 计算为了完全显示边界框所需的缩放级别
+        // 相机的可视世界高度 = 2.0 / zoom
+        // 相机的可视世界宽度 = 2.0 * aspect_ratio / zoom
+
+        let required_zoom_height = 2.0 / bounds_height;  // 基于高度的缩放
+        let required_zoom_width = 2.0 * self.aspect_ratio / bounds_width;  // 基于宽度的缩放
+
+        // 选择更小的缩放值（确保整个边界框都能看到）
+        let required_zoom = required_zoom_height.min(required_zoom_width);
+
+        // 应用缩放，添加一些额外的边界以避免元素正好在屏幕边缘
+        self.zoom = required_zoom * 0.9;  // 乘以0.9确保有10%的额外空间
+
+        // 确保缩放在合理范围内
+        self.zoom = self.zoom.clamp(0.001, 1000.0);
+
+        log::info!("Camera fitted to bounds: center=({:.1}, {:.1}), zoom={:.3}, bounds=({:.1}, {:.1})-({:.1}, {:.1})",
+            center.x, center.y, self.zoom, padded_min.x, padded_min.y, padded_max.x, padded_max.y);
+    }
 }

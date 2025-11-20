@@ -30,11 +30,11 @@ pub fn calculate_arrow_positions(
         ConnectionType::Bidirectional => {
             // Two arrows: one pointing to each node, along the connection line
             // Arrow 1: points to start node (from end to start)
-            if let Some(arrow_to_start) = calculate_arrow_towards_node(to_element, from_element) {
+            if let Some(arrow_to_start) = calculate_single_arrow(to_element, from_element) {
                 positions.push(arrow_to_start);
             }
             // Arrow 2: points to end node (from start to end)
-            if let Some(arrow_to_end) = calculate_arrow_towards_node(from_element, to_element) {
+            if let Some(arrow_to_end) = calculate_single_arrow(from_element, to_element) {
                 positions.push(arrow_to_end);
             }
         }
@@ -82,72 +82,6 @@ fn calculate_single_arrow(
             tip_position: tip_pos,
             base_position: base_pos,
             direction: direction,
-        })
-    } else {
-        None
-    }
-}
-
-/// Calculate an arrow that points towards a node from outside (for bidirectional connections)
-fn calculate_arrow_towards_node(
-    source_node: &ElementData,
-    target_node: &ElementData,
-) -> Option<ArrowPosition> {
-    let source_pos = (source_node.metadata.location.x, source_node.metadata.location.y);
-    let target_pos = (target_node.metadata.location.x, target_node.metadata.location.y);
-
-    // Get node types and sizes
-    let target_node_type = ColorTheme::node_type_from_string(&target_node.node_type);
-    let (target_width, target_height) = ColorTheme::get_node_size(target_node_type);
-
-    // For bidirectional arrows, we want a short arrow near the target node
-    // Calculate a point close to the target node but not inside it
-    let source_to_target = (
-        target_pos.0 - source_pos.0,
-        target_pos.1 - source_pos.1,
-    );
-    let distance_to_target = (source_to_target.0 * source_to_target.0 + source_to_target.1 * source_to_target.1).sqrt();
-
-    // Normalize the direction and create a point some distance away from target node edge
-    let normalized_direction = if distance_to_target > 0.0 {
-        (source_to_target.0 / distance_to_target, source_to_target.1 / distance_to_target)
-    } else {
-        (0.0, 0.0)
-    };
-
-    // Calculate arrow base position: ensure it's outside the node
-    // Use configuration-based offset for consistent arrow positioning
-    let node_radius = target_width.max(target_height) * 0.5;
-    let arrow_config = get_arrow_config();
-    let arrow_base_offset = node_radius + arrow_config.bidirectional_offset;
-    let arrow_base_point = (
-        target_pos.0 - normalized_direction.0 * arrow_base_offset,
-        target_pos.1 - normalized_direction.1 * arrow_base_offset,
-    );
-
-    // Calculate intersection point on target node edge
-    let target_intersection = calculate_node_boundary_intersection(
-        arrow_base_point, target_pos,
-        target_node_type, target_width, target_height
-    );
-
-    if let Some(edge_point) = target_intersection {
-        // Arrow points FROM outside TO target node edge
-        // Tip should be on the node edge, base should be a configured distance away from tip
-        let tip_pos = edge_point;
-        let arrow_config = get_arrow_config();
-        let arrow_length = arrow_config.bidirectional_length;
-        let direction_away_from_node: (f32, f32) = normalize_direction(tip_pos, arrow_base_point);
-        let base_pos = (
-            tip_pos.0 + direction_away_from_node.0 * arrow_length,
-            tip_pos.1 + direction_away_from_node.1 * arrow_length,
-        );
-        let towards_node = normalize_direction(base_pos, tip_pos);
-
-        Some(ArrowPosition {
-            tip_position: tip_pos,
-            base_position: base_pos,
-            direction: towards_node,
         })
     } else {
         None

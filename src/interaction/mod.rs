@@ -174,7 +174,7 @@ impl InteractionManager {
                 .map(|elem| (elem.element_id.clone(), glam::Vec2::new(elem.metadata.location.x, elem.metadata.location.y)))
                 .collect();
 
-            let connection_hit_radius = 8.0; // Smaller hit radius for connections
+            let connection_hit_radius = 2.0; // Smaller hit radius for connections
 
             // Group connections by their node pairs to handle bidirectional connections
             let mut connection_groups: std::collections::HashMap<String, Vec<&ConnectionData>> = std::collections::HashMap::new();

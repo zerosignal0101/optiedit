@@ -157,7 +157,7 @@ impl Default for ArrowConfig {
             base_size: 4.0,                     // Width of arrow base (smaller for better proportions)
             bidirectional_length: 4.0,         // Length for short bidirectional arrows
             unidirectional_length: 4.0,       // Length for standard unidirectional arrows
-            bidirectional_offset: 4.0,        // Offset from node edge for bidirectional
+            bidirectional_offset: 8.0,        // Offset from node edge for bidirectional
             unidirectional_offset: 4.0,        // Offset from node edge for unidirectional (longer for better shape)
             default_arrow_size: 4.0,          // Default size for connection vertex
             max_arrows: 10000,                 // Maximum arrows in buffer

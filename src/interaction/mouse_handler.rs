@@ -482,15 +482,15 @@ impl MouseHandler {
                 }
 
                 MouseAction::HoverStart => {
-                    info!("Hover started on: {:?}", event.element_type);
+                    // info!("Hover started on: {:?}", event.element_type);
                 }
 
                 MouseAction::HoverEnd => {
-                    info!("Hover ended on: {:?}", event.element_type);
+                    // info!("Hover ended on: {:?}", event.element_type);
                 }
 
                 MouseAction::DragStart => {
-                    info!("Drag started: {:?}", event.element_type);
+                    // info!("Drag started: {:?}", event.element_type);
 
                     // If we're starting a drag on a node, set up dragging elements
                     if let Some(ElementType::Node(node_id)) = &event.element_type {
@@ -498,9 +498,9 @@ impl MouseHandler {
                         interaction_manager.dragged_elements.clear();
                         interaction_manager.dragged_elements_initial_positions.clear();
 
-                        // Handle selection and drag setup based on current selection state
-                        debug!("DragStart on node {}, current selection: {:?}, Ctrl: {}",
-                            node_id, selection_state.selected_nodes, interaction_manager.is_ctrl_pressed);
+                        // // Handle selection and drag setup based on current selection state
+                        // debug!("DragStart on node {}, current selection: {:?}, Ctrl: {}",
+                        //     node_id, selection_state.selected_nodes, interaction_manager.is_ctrl_pressed);
 
                         if selection_state.is_node_selected(node_id) {
                             // Node is already selected - drag all selected nodes together
@@ -551,17 +551,17 @@ impl MouseHandler {
                 }
 
                 MouseAction::Dragging => {
-                    debug!("Dragging: {:?}", event.element_type);
+                    // debug!("Dragging: {:?}", event.element_type);
                 }
 
                 MouseAction::DragEnd => {
-                    info!("Drag ended: {:?}", event.element_type);
-                    info!("DRAG END: dragged_elements count before reset: {}", interaction_manager.dragged_elements.len());
+                    // info!("Drag ended: {:?}", event.element_type);
+                    // info!("DRAG END: dragged_elements count before reset: {}", interaction_manager.dragged_elements.len());
                     had_drag_end = true;
                 }
 
                 MouseAction::RightClick => {
-                    info!("Right click on: {:?}", event.element_type);
+                    // info!("Right click on: {:?}", event.element_type);
 
                     // Determine context menu request data - will be processed outside this function
                     // The actual command processing happens in app_state.rs after this function returns

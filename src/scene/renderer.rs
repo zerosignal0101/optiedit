@@ -342,13 +342,14 @@ impl TopologyRenderer {
                 ConnectionType::Undirected => continue, // No arrows for undirected
             };
 
+            let arrow_config = get_arrow_config();
             let arrow_instance = ArrowInstance::new(
                 arrow_pos.tip_position.0,
                 arrow_pos.tip_position.1,
                 arrow_pos.base_position.0,
                 arrow_pos.base_position.1,
                 get_color_theme().connection_normal,
-                1.0, // Arrow size
+                arrow_config.base_size, // Use configured arrow size for consistency
                 connection_id,
                 arrow_type,
             );
@@ -444,6 +445,7 @@ impl TopologyRenderer {
                 let (end_x, end_y, _, _) = to_node;
 
                 let arrow_config = get_arrow_config();
+
                 self.connections.push(ConnectionVertex::with_direction(
                     *start_x,
                     *start_y,

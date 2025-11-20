@@ -630,16 +630,6 @@ impl ApplicationHandler<UserCommand> for App {
                 if event.state == ElementState::Pressed && !event.repeat {
                     if let PhysicalKey::Code(code) = event.physical_key {
                         match code {
-                            KeyCode::KeyT => {
-                                // Load topology on 'T' key press
-                                info!("Loading topology from JSON...");
-                                if let Err(e) = state.load_sample_topology() {
-                                    error!("Failed to load topology: {}", e);
-                                } else {
-                                    info!("Topology loaded successfully!");
-                                    needs_redraw = true;
-                                }
-                            }
                             _ => {
                                 // Handle all other keys through interaction system
                                 // This includes shortcuts like Ctrl+A, Delete, etc.
